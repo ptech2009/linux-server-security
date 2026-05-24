@@ -1,6 +1,6 @@
 # Linux Server Security Script
 
-[![Version](https://img.shields.io/badge/version-3.0.8-blue.svg)](https://github.com/ptech2009/linux-server-security)
+[![Version](https://img.shields.io/badge/version-3.0.9-blue.svg)](https://github.com/ptech2009/linux-server-security)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Debian%20%7C%20Ubuntu-orange.svg)]()
 
@@ -39,16 +39,16 @@ A comprehensive Bash script for auditing and hardening Debian/Ubuntu servers. CI
 
 ```bash
 # Download
-wget https://raw.githubusercontent.com/ptech2009/linux-server-security/main/linux-server-security_script_v3_0_8.sh
+wget https://raw.githubusercontent.com/ptech2009/linux-server-security/main/Linux-server-security_script.sh
 
 # Make executable
-chmod +x linux-server-security_script_v3_0_8.sh
+chmod +x Linux-server-security_script.sh
 
 # Run assessment (no changes)
-sudo bash linux-server-security_script_v3_0_8.sh --mode assessment
+sudo bash Linux-server-security_script.sh --mode assessment
 
 # Run recommended hardening
-sudo bash linux-server-security_script_v3_0_8.sh --mode recommended
+sudo bash Linux-server-security_script.sh --mode recommended
 ```
 
 ---
@@ -77,6 +77,9 @@ Each check in the compliance catalog carries a stable ID, severity level, and fr
 ---
 
 ## Changelog
+
+### v3.0.9
+- **DOCS:** Synchronized README, CHANGELOG and script version metadata
 
 ### v3.0.8
 - **FIXED:** Assessment matrix now evaluates SSH-010 in the compliance matrix

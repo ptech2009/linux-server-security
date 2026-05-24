@@ -4,6 +4,16 @@ Dieses Dokument enthält alle wesentlichen Neuerungen, Features und Bugfixes des
 
 ---
 
+## Version 3.0.9 - 2026-05-24
+
+### English
+- Synchronized README, CHANGELOG and script version metadata.
+
+### Deutsch
+- README, CHANGELOG und Script-Versionsmetadaten synchronisiert.
+
+---
+
 ## 📦 Version 1.7.2 – April 2025
 
 ### ✨ English

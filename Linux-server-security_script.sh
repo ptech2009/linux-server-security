@@ -2,10 +2,13 @@
 
 # ============================================================================
 # Linux Server Security Script
-# Version: 3.0.8
+# Version: 3.0.9
 # Author: Paul Schumacher
 # Purpose: Audit and harden Debian/Ubuntu servers — CIS/BSI-oriented baseline
 # License: MIT — Free to use, but at your own risk. NO WARRANTY.
+#
+# Changelog v3.0.9:
+# - DOCS v3.0.9: Synchronized README, CHANGELOG and script version metadata.
 #
 # Changelog v3.0.8:
 # - FIXED v3.0.8: Assessment matrix now evaluates SSH-010 in the compliance matrix
@@ -70,7 +73,7 @@ set -uo pipefail
 # ============================================================================
 # CONFIGURATION
 # ============================================================================
-readonly SCRIPT_VERSION="3.0.8"
+readonly SCRIPT_VERSION="3.0.9"
 readonly JOURNALD_MAX_USE="${JOURNALD_MAX_USE:-1G}"
 readonly SCRIPT_LOG_FILE="/var/log/security_script_changes.log"
 readonly TRANSACTION_LOG="/var/log/security_script_transactions.log"
