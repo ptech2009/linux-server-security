@@ -1,6 +1,6 @@
 # Linux Server Security Script
 
-[![Version](https://img.shields.io/badge/version-3.0.9-blue.svg)](https://github.com/ptech2009/linux-server-security)
+[![Version](https://img.shields.io/badge/version-3.0.10-blue.svg)](https://github.com/ptech2009/linux-server-security)
 [![Lizenz: MIT](https://img.shields.io/badge/Lizenz-MIT-yellow.svg)](LICENSE)
 [![Plattform](https://img.shields.io/badge/plattform-Debian%20%7C%20Ubuntu-orange.svg)]()
 
@@ -45,7 +45,7 @@ wget https://raw.githubusercontent.com/ptech2009/linux-server-security/main/Linu
 chmod +x Linux-server-security_script.sh
 
 # Assessment ausführen (keine Änderungen)
-sudo bash Linux-server-security_script.sh --mode assessment
+sudo bash Linux-server-security_script.sh --assess
 
 # Empfohlene Härtung ausführen
 sudo bash Linux-server-security_script.sh --mode recommended
@@ -77,6 +77,10 @@ Jeder Check im Compliance-Katalog hat eine stabile ID, einen Schweregrad und Fra
 ---
 
 ## Changelog
+
+### v3.0.10
+
+Mit `--dry-run --remove ufw` und `--dry-run --rollback` kannst du Änderungen vorab ansehen. `--mode assessment` entspricht `--assess`. Das Skript bewahrt `PermitRootLogin no`, prüft den UFW-Status und zeigt Fehler beim Ermitteln offener Ports an.
 
 ### v3.0.9
 - **DOKU:** README, CHANGELOG und Script-Versionsmetadaten synchronisiert

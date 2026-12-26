@@ -4,6 +4,20 @@ Dieses Dokument enthält alle wesentlichen Neuerungen, Features und Bugfixes des
 
 ---
 
+## v3.0.10 - 2026-12-26
+
+### English
+
+- Preview selective removal and rollback in dry runs. Guard SSH, PAM and service changes and retain an existing `PermitRootLogin no`.
+- Distinguish active and inactive UFW states. Verify the SSH port before enabling the firewall and report failed listening port scans.
+- Clean up temporary PDF and password files in a private directory. Accept `--mode assessment` and `--mode recommended`.
+
+### Deutsch
+
+- Der Probelauf zeigt Entfernung und Rollback vorab an. SSH-, PAM- und Dienständerungen sind abgesichert. Ein bestehendes `PermitRootLogin no` bleibt erhalten.
+- UFW erkennt den inaktiven Zustand korrekt. Das Skript prüft den SSH-Port vor dem Aktivieren und meldet fehlgeschlagene Portabfragen.
+- Temporäre PDF- und Passwortdateien werden zentral entfernt. Die dokumentierten Aufrufe für Prüfung und empfohlene Härtung funktionieren.
+
 ## Version 3.0.9 - 2026-05-24
 
 ### English

@@ -1,6 +1,6 @@
 # Linux Server Security Script
 
-[![Version](https://img.shields.io/badge/version-3.0.9-blue.svg)](https://github.com/ptech2009/linux-server-security)
+[![Version](https://img.shields.io/badge/version-3.0.10-blue.svg)](https://github.com/ptech2009/linux-server-security)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Debian%20%7C%20Ubuntu-orange.svg)]()
 
@@ -45,7 +45,7 @@ wget https://raw.githubusercontent.com/ptech2009/linux-server-security/main/Linu
 chmod +x Linux-server-security_script.sh
 
 # Run assessment (no changes)
-sudo bash Linux-server-security_script.sh --mode assessment
+sudo bash Linux-server-security_script.sh --assess
 
 # Run recommended hardening
 sudo bash Linux-server-security_script.sh --mode recommended
@@ -77,6 +77,10 @@ Each check in the compliance catalog carries a stable ID, severity level, and fr
 ---
 
 ## Changelog
+
+### v3.0.10
+
+Use `--dry-run --remove ufw` or `--dry-run --rollback` to preview changes. `--mode assessment` is an alias for `--assess`. SSH hardening preserves `PermitRootLogin no`. UFW checks distinguish inactive status and report port scan errors.
 
 ### v3.0.9
 - **DOCS:** Synchronized README, CHANGELOG and script version metadata
