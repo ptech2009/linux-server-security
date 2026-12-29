@@ -4,6 +4,30 @@ Dieses Dokument enthält alle wesentlichen Neuerungen, Features und Bugfixes des
 
 ---
 
+## v3.1.0 - 2026-12-29
+
+### Deutsch
+
+- **SSH-Zugang schützen.** Für SSH-, PAM- und interaktive Firewall-Änderungen bestätigst du eine neue SSH-Anmeldung mit `sudo`. Ohne Bestätigung versucht ein unabhängiger Timer nach drei Minuten, den vorherigen Zustand wiederherzustellen. Die Automatik lässt SSH, PAM und das Root-Passwort unverändert.
+- **Erst prüfen, dann entscheiden.** Das neue Startmenü führt zu Prüfung, Empfehlungen und Rücknahme. `--mode selective` öffnet die Abschnittsauswahl. `--details` zeigt alle Prüfergebnisse. Die Vorschau lässt bestehende Berichte unberührt.
+- **Änderungen gezielt zurücknehmen.** Jeder Änderungslauf erhält eine eigene ID. Die Rücknahme prüft den Vorzustand und spätere Änderungen. Pakete, persönliche Schlüssel und MFA-Geheimnisse bleiben erhalten.
+- **Firewall und Dienste.** UFW zeigt die betroffenen Ports vor der Aktivierung. Eine automatische Erstaktivierung erfordert eine ausdrückliche lokale Konfiguration. Fail2ban erhält eine separate Jail-Datei. Bestehende Regeln und Ausnahmen bleiben erhalten.
+- **Genauer prüfen.** Die Prüfungen berücksichtigen wirksame SSH-Anmeldeverfahren, Fail2ban-Sperraktionen, APT-Timer, PAM-Einbindung, geladene Audit-Regeln und die AIDE-Datenbank. Strengere Kernelparameter und Dateirechte bleiben erhalten.
+- **Automatisierung und Berichte.** Ungültige Eingaben brechen ab. Prüfungen und `--verify` liefern bei offenen roten Befunden Exitcode 2, Ausführungsfehler liefern 1. Ausnahmen können ablaufen. Berichte liegen in einem privaten Verzeichnis. PDF-Passwörter erscheinen nicht in der qpdf-Befehlszeile.
+
+**Umstieg von 3.0.x** · Prüfe ältere Konfigurationsschlüssel und Sicherungen vor dem ersten Lauf. Nur neue Transaktionen lassen sich mit 3.1.0 zurücknehmen. [Anleitung auf Deutsch](https://github.com/ptech2009/linux-server-security/blob/v3.1.0/README.de.md)
+
+### English
+
+- **Protect remote access.** Confirm SSH, PAM and interactive firewall changes from a fresh SSH login using `sudo`. Without confirmation, an independent timer attempts recovery after three minutes. Unattended runs leave SSH, PAM and the root password unchanged.
+- **Review before applying.** The new menu offers assessment, guided changes and rollback. Use `--mode selective` to choose sections and `--details` to see all checks. Previews preserve existing reports.
+- **Undo individual changes.** Each change run has its own ID. Rollback validates saved state and checks for later edits. Packages, personal keys and MFA secrets are retained.
+- **Firewall and services.** Preview ports before enabling UFW. Unattended first activation requires explicit local configuration. Fail2ban uses a separate jail file and preserves existing rules and exceptions.
+- **More accurate checks.** Inspect effective SSH methods, Fail2ban ban actions, APT timers, PAM integration, live audit rules and the AIDE database. Preserve stricter kernel settings and file creation masks.
+- **Automation and reports.** Reject invalid input. Assessments and `--verify` return 2 for remaining red findings and 1 for execution errors. Exceptions can expire. Reports are private and PDF passwords stay out of qpdf command arguments.
+
+**Upgrading from 3.0.x** · Review legacy settings and backups before applying changes. Only new transactions support rollback in 3.1.0. [English guide](https://github.com/ptech2009/linux-server-security/blob/v3.1.0/README.md)
+
 ## v3.0.10 - 2026-12-26
 
 ### English

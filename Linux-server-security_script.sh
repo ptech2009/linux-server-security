@@ -2,74 +2,10 @@
 
 # ============================================================================
 # Linux Server Security Script
-# Version: 3.0.10
+# Version: 3.1.0
 # Author: Paul Schumacher
-# Purpose: Audit and harden Debian/Ubuntu servers — CIS/BSI-oriented baseline
-# License: MIT — Free to use, but at your own risk. NO WARRANTY.
-#
-# Changelog v3.0.10
-# - Protect dry runs, preserve SSH restrictions and check UFW status and ports.
-# - Clean temporary PDF files and support documented command-line modes.
-#
-# Changelog v3.0.9:
-# - DOCS v3.0.9: Synchronized README, CHANGELOG and script version metadata.
-#
-# Changelog v3.0.8:
-# - FIXED v3.0.8: Assessment matrix now evaluates SSH-010 in the compliance matrix
-# - IMPROVED v3.0.8: New assessment helper checks the current administrative user's ~/.ssh for Ed25519 public keys and authorized_keys entries
-# - IMPROVED v3.0.8: SSH-010 failure details now explicitly mention when PasswordAuthentication=no and no Ed25519 key reference exists
-# - IMPROVED v3.0.8: SSH-009/SSH-010 titles made neutral to avoid contradictory RED findings; SSH-009 severity raised to high
-#
-# Changelog v3.0.7:
-# - NEW v3.0.7: Log menu option 11 now generates a fresh compliance report from the live system state on demand
-# - NEW v3.0.7: Optional mail delivery for the compliance report via existing MSMTP configuration
-# - IMPROVED v3.0.7: Compliance report workflow now works even if no prior hardening/verify run created the report file
-# - FIXED v3.0.7: Protected PDF verification now succeeds reliably with the entered password
-# - FIXED v3.0.7: Compliance report mail workflow is compatible with older qpdf releases and can install qpdf on demand
-# - FIXED v3.0.7: Raw TSV prompt is displayed immediately and no longer requires an extra Enter to continue
-# - FIXED v3.0.7: Interactive /etc/msmtprc copy confirmation remains visible when the system-wide msmtp config is missing
-# - FIXED v3.0.7: msmtp config lookup no longer corrupts the runtime config path after an interactive copy confirmation
-#
-# Changelog v3.0.6:
-# - NEW v3.0.6: Added stable check IDs, severity model and centralized check metadata
-# - NEW v3.0.6: Added script-managed compliance catalog + compliance report (CIS/BSI/STIG mapping fields)
-# - NEW v3.0.6: Added exception system with per-check modes: disable, warn, assessment-only
-# - NEW v3.0.6: Added governance files menu helpers to view/edit the catalog and exception definitions
-# - NEW v3.0.6: Added rollback action report with reverted items, failures, manual review points and expected RED findings
-#
-# Changelog v3.0.5:
-# - NEW v3.0.5: Added strict SSH crypto policy mode (strict) for explicit Ciphers/MACs/KEX pinning
-# - NEW v3.0.5: Upgraded UMASK hardening from interactive-only to a system-wide baseline using login.defs, shell hook and systemd drop-ins
-# - IMPROVED v3.0.5: Assessment now treats missing strict SSH crypto pinning as a finding and validates system-wide umask coverage
-# - IMPROVED v3.0.5: Rollback and selective remove now fully revert SSH strict crypto policy and system-wide umask drop-ins
-#
-# Changelog v3.0.4:
-# - IMPROVED v3.0.4: Recommended mode now actively offers baseline fixes for real RED findings
-#   such as auditd, AIDE, login umask, SUID/SGID baseline and SSH crypto policy
-# - IMPROVED v3.0.4: Fixed SUID/SGID inventory script generation (no TMP_FILE expansion bug; no empty cron target script)
-# - FIXED v3.0.4: SSH effective config fallback now also reads sshd_config.d drop-ins when sshd -T is not usable
-# - FIXED v3.0.4: Prevent writing empty SSH directive values into the hardening drop-in
-# - FIXED v3.0.4: Added safe fallback defaults for ClientAliveInterval, ClientAliveCountMax and PrintLastLog
-# - IMPROVED v3.0.4: SSH crypto prompt now accepts Enter/y/yes as the recommended default and n/no as off
-# - IMPROVED v3.0.4: Idempotence proof now only plans for sections actually executed in the run
-# - IMPROVED v3.0.4: Recommended mode defaults SSH crypto policy to 'modern' instead of 'off'
-# - IMPROVED v3.0.4: Context-aware optional skips in recommended mode now only suppress non-baseline extras
-#
-# Changelog v3.0.4:
-# - NEW: System-wide default umask hardening for logins and future systemd-managed services/users (/etc/login.defs + /etc/profile.d)
-# - NEW: SSH crypto policy mode (off | modern | fips-compatible) with validation + rollback on failure
-# - NEW: SUID/SGID inventory baseline + daily audit-only reporting (no automatic removals)
-# - IMPROVED: auditd ruleset expanded with STIG-style coverage for session files, time change,
-#   permission changes, hostname changes, shell/profile hardening files, rsyslog, modprobe and GRUB
-# - IMPROVED: Assessment now checks strict SSH crypto policy, system-wide umask, SUID/SGID baseline coverage
-#   and extended auditd coverage in addition to the existing baseline checks
-# - IMPROVED: All Mil/Gov-oriented additions are service-aware by default and avoid broad changes
-#   that could break Nextcloud, AdGuard Home, Caddy, Docker or Podman workloads
-# - FIXED v3.0.4: assessment logic made more robust (sudoers tty regex, auditd dependency handling, AppArmor active-process awareness)
-# - IMPROVED v3.0.4: interactive login umask check now accepts equivalent shell hook locations
-# - IMPROVED v3.0.4: SSH crypto assessment differentiates between missing explicit policy and actually weak algorithms
-# - RETAINED: Safe PAM handling, rollback support, transaction logging, AIDE/AppArmor/container logic,
-#   idempotence checks, SSH validation and interactive/automatic modes from v3.0.3
+# Debian / Ubuntu. MIT license. See CHANGELOG.md for release notes.
+# Keep the deployed script self-contained so a rescue shell can run it.
 # ============================================================================
 
 set -uo pipefail
@@ -77,11 +13,10 @@ set -uo pipefail
 # ============================================================================
 # CONFIGURATION
 # ============================================================================
-readonly SCRIPT_VERSION="3.0.10"
+readonly SCRIPT_VERSION="3.1.0"
 readonly JOURNALD_MAX_USE="${JOURNALD_MAX_USE:-1G}"
-readonly SCRIPT_LOG_FILE="/var/log/security_script_changes.log"
-readonly TRANSACTION_LOG="/var/log/security_script_transactions.log"
-readonly BACKUP_SUFFIX=".security_script_backup"
+readonly SCRIPT_LOG_FILE="/var/log/security-script/changes.log"
+readonly TRANSACTION_LOG="/var/log/security-script/transactions.log"
 readonly SYSCTL_CONFIG_FILE="/etc/sysctl.d/99-security-script.conf"
 readonly SUDOERS_TTY_FILE="/etc/sudoers.d/tty_tickets"
 readonly SCRIPT_DEBUG="${SCRIPT_DEBUG:-false}"
@@ -91,26 +26,22 @@ readonly FAILLOCK_CONF="/etc/security/faillock.conf"
 readonly PWQUALITY_CONF="/etc/security/pwquality.conf"
 readonly LOGIN_DEFS_FILE="/etc/login.defs"
 readonly PROFILE_UMASK_FILE="/etc/profile.d/99-security-script-umask.sh"
-readonly SYSTEM_UMASK_SYSTEMD_DROPIN="/etc/systemd/system.conf.d/99-security-script-umask.conf"
-readonly USER_UMASK_SYSTEMD_DROPIN="/etc/systemd/user.conf.d/99-security-script-umask.conf"
-readonly DEFAULT_LOGIN_UMASK="027"
+readonly UMASK_SERVICE_SUFFIX="90-security-script-umask.conf"
 readonly SUID_SGID_AUDIT_SCRIPT="/usr/local/sbin/security-script-suid-sgid-inventory.sh"
 readonly SUID_SGID_AUDIT_BASELINE="/var/lib/security-script/suid_sgid_baseline.txt"
-readonly SUID_SGID_AUDIT_REPORT="/var/log/security-script-suid-sgid-report.log"
+readonly SUID_SGID_AUDIT_REPORT="/var/log/security-script/suid-sgid-report.log"
 readonly SUID_SGID_AUDIT_CRON="/etc/cron.daily/security-script-suid-sgid-inventory"
 readonly BANNER_FILE="/etc/issue.net"
-readonly MOTD_FILE="/etc/motd"
 readonly AIDE_CRON="/etc/cron.daily/aide-check"
 readonly AUDITD_RULES="/etc/audit/rules.d/99-security-script.rules"
 readonly SSHD_HARDENING_DROPIN="/etc/ssh/sshd_config.d/00-security-script.conf"
 readonly SSHD_HARDENING_DROPIN_LEGACY="/etc/ssh/sshd_config.d/99-security-script.conf"
-readonly AIDE_INIT_LOG="/var/log/aide-init.log"
+readonly AIDE_INIT_LOG="/var/log/security-script/aide-init.log"
 readonly AIDE_LOCAL_EXCLUDES="/etc/aide/aide.conf.d/99-security-script-local"
 readonly AIDE_INIT_TIMEOUT_DEFAULT="${AIDE_INIT_TIMEOUT:-1800}"
 AIDE_INIT_TIMEOUT="$AIDE_INIT_TIMEOUT_DEFAULT"
-readonly IDEMPOTENCE_LOG="/var/log/security_script_idempotence.log"
-readonly BASELINE_SNAPSHOT="/var/log/security_script_baseline_before_hardening.tsv"
-readonly ROLLBACK_VALIDATION_REPORT="/var/log/security_script_rollback_validation.log"
+readonly IDEMPOTENCE_LOG="/var/log/security-script/idempotence.log"
+readonly BASELINE_SNAPSHOT="/var/log/security-script/baseline_before_hardening.tsv"
 readonly DEFAULT_AUTO_CONFIG="./security_config.env"
 readonly GOVERNANCE_REPORT_DIR="/var/log/security-script"
 readonly COMPLIANCE_REPORT="${GOVERNANCE_REPORT_DIR}/compliance_report.tsv"
@@ -134,7 +65,6 @@ SCRIPT_APT_FAILED=false
 SSH_SERVICE=""
 UI_LANG="de"
 CLI_LANG_SET=false
-SELECTIVE_MENU_RESULT=""
 ACTIVE_PROFILE="server"
 PROFILE_SELECTED=false
 INTERACTIVE_RECOMMENDED_MODE=false
@@ -151,7 +81,13 @@ HOST_CONTEXT_ROLE_NEXTCLOUD=false
 HOST_CONTEXT_CONTAINER_HINTS=""
 HOST_CONTEXT_EXTRA_RECOMMENDATIONS=""
 CURRENT_CHILD_PID=""
-SECTION_WAS_EXECUTED=false
+ROLLBACK_ID=""
+DETAILS=false
+PLAN_ACCEPTED=false
+AUDIT_LOAD_FAILED=false
+declare -A EMBEDDED_EXCEPTION_UNTIL=()  # Optional ["SSH-008"]="YYYY-MM-DD" (UTC, inclusive)
+declare -a AUTO_UMASK_UNITS_LIST=()
+declare -a SELECTED_SECTIONS=()
 
 # Temp files — cleaned up on exit
 # Child shells inherit the directory name, even inside $(mktemp_tracked).
@@ -169,7 +105,7 @@ handle_interrupt() {
     cleanup_tmpfiles
     exit 130
 }
-trap cleanup_tmpfiles EXIT
+trap 'if declare -F tx_on_exit >/dev/null; then tx_on_exit; fi; cleanup_tmpfiles' EXIT
 trap handle_interrupt INT TERM HUP
 
 mktemp_tracked() { mktemp "$PRIVATE_TMP/file.XXXXXXXX"; }
@@ -230,35 +166,49 @@ declare -A EMBEDDED_EXCEPTION_REASON=(
 # ============================================================================
 # COLORS
 # ============================================================================
-readonly C_RESET='\e[0m'
-readonly C_RED='\e[0;31m'
-readonly C_GREEN='\e[0;32m'
-readonly C_YELLOW='\e[0;33m'
-readonly C_BLUE='\e[0;34m'
-readonly C_MAGENTA='\e[0;35m'
-readonly C_CYAN='\e[0;36m'
-readonly C_BOLD='\e[1m'
-readonly C_RED_BOLD='\e[1;31m'
-readonly C_GREEN_BOLD='\e[1;32m'
-readonly C_YELLOW_BOLD='\e[1;33m'
+if [[ -t 1 && -z ${NO_COLOR:-} ]]; then
+    readonly C_RESET=$'\e[0m'
+    readonly C_RED=$'\e[0;31m'
+    readonly C_GREEN=$'\e[0;32m'
+    readonly C_YELLOW=$'\e[0;33m'
+    readonly C_BLUE=$'\e[0;34m'
+    readonly C_MAGENTA=$'\e[0;35m'
+    readonly C_CYAN=$'\e[0;36m'
+    readonly C_BOLD=$'\e[1m'
+    readonly C_RED_BOLD=$'\e[1;31m'
+else
+    readonly C_RESET="" C_RED="" C_GREEN="" C_YELLOW="" C_BLUE="" C_MAGENTA="" C_CYAN="" C_BOLD="" C_RED_BOLD=""
+fi
 
 # ============================================================================
 # OUTPUT HELPERS
 # ============================================================================
-debug()        { [[ "$SCRIPT_DEBUG" == "true" ]] && echo -e "${C_YELLOW}DEBUG [${FUNCNAME[1]}]:${C_RESET} $1"; return 0; }
-info()         { echo -e "${C_BLUE}INFO:${C_RESET} $1"; }
-success()      { echo -e "${C_GREEN}OK:${C_RESET} $1"; }
-warn()         { echo -e "${C_YELLOW}WARN:${C_RESET} $1"; }
-error()        { echo -e "${C_RED}ERROR:${C_RESET} $1" >&2; }
+ui() {
+    if [[ $UI_LANG == de ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi
+}
+debug()   { if [[ $SCRIPT_DEBUG == true ]]; then printf '%bDEBUG [%s]%b %s\n' "$C_YELLOW" "${FUNCNAME[1]}" "$C_RESET" "$1"; fi; }
+info()    { printf '%bINFO%b  %s\n' "$C_BLUE" "$C_RESET" "$1"; }
+success() { printf '%bOK%b    %s\n' "$C_GREEN" "$C_RESET" "$1"; }
+warn()    { printf '%b%s%b  %s\n' "$C_YELLOW" "$(ui Warnung Warning)" "$C_RESET" "$1"; }
+error()   {
+    printf '%b%s%b  %s\n' "$C_RED" "$(ui Fehler Error)" "$C_RESET" "$1" >&2
+    if [[ -d $PRIVATE_TMP ]]; then : > "$PRIVATE_TMP/error"; fi
+}
+read_tty() {
+    # Never turn Ctrl+D, a disconnected terminal or a read error into consent.
+    if ! IFS= read "$@" </dev/tty; then
+        error "$(ui 'Eingabe abgebrochen.' 'Input cancelled.')"
+        exit 1
+    fi
+}
 record_dry_run_action() {
     local note="$1"
     DRY_RUN_ACTIONS=$((DRY_RUN_ACTIONS+1))
     (( ${#DRY_RUN_NOTES[@]} < 50 )) && DRY_RUN_NOTES+=("$note")
 }
-dry_run_echo() { record_dry_run_action "$1"; echo -e "${C_MAGENTA}DRY-RUN:${C_RESET} Would execute: $1"; }
-section_done() { echo "--- Section $1 completed ---"; echo; }
+dry_run_echo() { record_dry_run_action "$1"; printf '%b%s%b  %s\n' "$C_MAGENTA" "$(ui Vorschau Preview)" "$C_RESET" "$1"; }
+section_done() { debug "$(ui Abschnitt Section) $1"; }
 
-mark_section_executed() { SECTION_WAS_EXECUTED=true; }
 
 # ============================================================================
 # CHECK GOVERNANCE / COMPLIANCE / EXCEPTIONS
@@ -284,14 +234,14 @@ init_check_catalog_metadata() {
 
     register_check_meta "SSH_KEY_GEN"           "SSH-010"     "high"     "SSH admin key posture"                    "ssh"         "CIS: Secure administrative access / SSH authentication"          "BSI: SYS.1.3 SSH administration"                         "STIG: OpenSSH administrative authentication"                 "Operational safeguard for hardened SSH environments"
     register_check_meta "SSH_HARDENING"         "SSH-900"     "info"     "Managed SSH baseline drop-in state"                           "ssh"         "CIS: SSH server baseline management"                           "BSI: SYS.1.3 SSH configuration management"                "STIG: OpenSSH configuration management"                      "Synthetic orchestration check for managed baseline state"
-    register_check_meta "SSH_ROOT_LOGIN"        "SSH-001"     "high"     "Disable direct root SSH login"                                "ssh"         "CIS: SSH server root login restrictions"                      "BSI: SYS.1.3 Secure remote administration"                "STIG: OpenSSH prohibit direct root login"                   ""
+    register_check_meta "SSH_ROOT_LOGIN"        "SSH-001"     "high"     "Restrict direct root SSH login"                                "ssh"         "CIS: SSH server root login restrictions"                      "BSI: SYS.1.3 Secure remote administration"                "STIG: OpenSSH prohibit direct root login"                   ""
     register_check_meta "SSH_PASSWORD_AUTH"     "SSH-002"     "critical" "Disable SSH password authentication"                          "ssh"         "CIS: SSH password authentication disabled"                    "BSI: SYS.1.3 Strong authentication for admin access"      "STIG: OpenSSH disallow password authentication"             ""
     register_check_meta "SSH_X11"               "SSH-003"     "medium"   "Disable SSH X11 forwarding"                                   "ssh"         "CIS: Limit SSH forwarding features"                           "BSI: SYS.1.3 Minimize exposed SSH features"                "STIG: OpenSSH disable X11 forwarding"                       ""
     register_check_meta "SSH_AGENT_FWD"         "SSH-004"     "medium"   "Disable SSH agent forwarding"                                 "ssh"         "CIS: Limit SSH forwarding features"                           "BSI: SYS.1.3 Protect administrative credentials"           "STIG: OpenSSH disable agent forwarding"                     ""
     register_check_meta "SSH_TCP_FWD"           "SSH-005"     "medium"   "Disable SSH TCP forwarding when not required"                 "ssh"         "CIS: Limit SSH forwarding features"                           "BSI: SYS.1.3 Reduce SSH attack surface"                    "STIG: OpenSSH disable TCP forwarding"                       ""
     register_check_meta "SSH_GRACE_TIME"        "SSH-006"     "medium"   "Restrict SSH login grace time"                                "ssh"         "CIS: SSH session hardening"                                    "BSI: SYS.1.3 Protect remote access sessions"               "STIG: OpenSSH login grace time configuration"               ""
     register_check_meta "SSH_MAX_AUTH"          "SSH-007"     "medium"   "Restrict SSH authentication retries"                          "ssh"         "CIS: SSH authentication retry limits"                         "BSI: SYS.1.3 Resist brute-force on remote admin"           "STIG: OpenSSH MaxAuthTries configuration"                   ""
-    register_check_meta "SSH_CRYPTO_POLICY"     "SSH-008"     "high"     "Pin approved SSH crypto policy"                               "ssh"         "CIS: SSH cryptographic policy / approved algorithms"          "BSI: SYS.1.3 Approved cryptography for SSH"                "STIG: OpenSSH approved ciphers MACs and KEX"                ""
+    register_check_meta "SSH_CRYPTO_POLICY"     "SSH-008"     "high"     "Exclude legacy SSH algorithms"                               "ssh"         "CIS: SSH cryptographic policy / approved algorithms"          "BSI: SYS.1.3 Approved cryptography for SSH"                "STIG: OpenSSH approved ciphers MACs and KEX"                ""
     register_check_meta "SSH_GOOGLE_2FA"        "SSH-009"     "high"     "SSH admin MFA posture"                  "ssh"         "CIS: MFA for privileged remote administration"                "BSI: ORP Identity and access management / MFA"             "STIG: Multifactor administrative remote access"             ""
     register_check_meta "UNATTENDED_UPGRADES"   "PATCH-001"   "high"     "Apply security updates automatically"                         "patching"    "CIS: Automated patching / security updates"                   "BSI: OPS Patch and change management"                      "STIG: Timely installation of security patches"              ""
     register_check_meta "UFW_ACTIVE"            "NET-001"     "high"     "Host firewall active"                                         "network"     "CIS: Host-based firewall enabled"                             "BSI: NET Network filtering on hosts"                       "STIG: Host firewall enabled and managed"                     ""
@@ -310,7 +260,8 @@ init_check_catalog_metadata() {
     register_check_meta "ROOT_LOCKED"           "ACC-001"     "medium"   "Local root account locked for direct login"                   "pam"         "CIS: Secure privileged account handling"                      "BSI: Controlled use of privileged accounts"                "STIG: Restrict direct privileged account logon"             ""
     register_check_meta "LOGIN_BANNER"          "BANNER-001"  "low"       "Authorized-use banner configured"                             "banner"      "CIS: Warning banners"                                         "BSI: Legal and compliance login notice"                    "STIG: Display approved login banner"                        ""
     register_check_meta "SUDOERS_TTY"           "SUDO-001"    "medium"   "tty_tickets configured for sudo sessions"                     "sudoers"     "CIS: Secure sudo behavior"                                    "BSI: Separation of privileged sessions"                    "STIG: Privileged session reauthentication behavior"         ""
-    register_check_meta "LOGIN_UMASK"           "UMASK-001"   "high"     "Restrictive default system umask configured"                  "umask"       "CIS: Default permissions / umask baseline"                    "BSI: Secure default file permissions"                      "STIG: Default creation permissions hardened"                ""
+    register_check_meta "SERVICE_UMASK" "UMASK-002" "medium" "Selected service permissions" "umask" "Service permissions" "Access control" "Least privilege" ""
+    register_check_meta "LOGIN_UMASK"           "UMASK-001"   "high"     "Restrictive login umask configured"                  "umask"       "CIS: Default permissions / umask baseline"                    "BSI: Secure default file permissions"                      "STIG: Default creation permissions hardened"                ""
     register_check_meta "SUID_SGID_BASELINE"    "FS-002"      "medium"   "SUID/SGID baseline inventory present"                         "filesystem"  "CIS: Monitor privileged executables"                          "BSI: Detect unauthorized privilege surfaces"               "STIG: Inventory and review privileged executables"          ""
     register_check_meta "NTP"                   "TIME-001"    "medium"   "Reliable time synchronization active"                         "time"        "CIS: Time synchronization"                                    "BSI: Reliable system time"                                 "STIG: Authoritative time source configured"                 ""
 }
@@ -320,12 +271,24 @@ resolve_current_script_path() {
     if [[ "$src_path" != /* ]]; then
         src_path="$(cd "$(dirname "$src_path")" && pwd -P)/$(basename "$src_path")"
     fi
-    printf '%s
-' "$src_path"
+    printf '%s\n' "$src_path"
 }
 
 ensure_governance_directories() {
-    mkdir -p "$GOVERNANCE_REPORT_DIR" 2>/dev/null || true
+    $DRY_RUN && return 0
+    [[ ! -L $GOVERNANCE_REPORT_DIR ]] || return 1
+    if [[ -d $GOVERNANCE_REPORT_DIR ]]; then
+        [[ $(stat -c %u "$GOVERNANCE_REPORT_DIR") == "$EUID" ]] || return 1
+        chmod 700 "$GOVERNANCE_REPORT_DIR" || return 1
+    else
+        mkdir -m 700 -- "$GOVERNANCE_REPORT_DIR" || return 1
+    fi
+    local report
+    for report in "$COMPLIANCE_REPORT" "$COMPLIANCE_REPORT_PDF" "$COMPLIANCE_REPORT_PDF_PROTECTED" "$ROLLBACK_ACTION_REPORT" \
+                  "$SCRIPT_LOG_FILE" "$TRANSACTION_LOG" "$BASELINE_SNAPSHOT" "$IDEMPOTENCE_LOG" "$AIDE_INIT_LOG" "$SUID_SGID_AUDIT_REPORT"; do
+        [[ ! -L $report && ( ! -e $report || -f $report ) ]] || return 1
+        if [[ -f $report ]]; then [[ $(stat -c %h "$report") == 1 ]] && chmod 600 "$report" || return 1; fi
+    done
 }
 
 load_embedded_exception_definitions() {
@@ -340,6 +303,13 @@ load_embedded_exception_definitions() {
             warn "Ignoring embedded exception mode for unknown check ID: $stable"
             continue
         fi
+        local until="${EMBEDDED_EXCEPTION_UNTIL[$stable]:-}"
+        if [[ -n $until ]]; then
+            if [[ ! $until =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ || $(date -u -d "$until" +%F 2>/dev/null) != "$until" || $until < $(date -u +%F) ]]; then
+                warn "$stable · $(ui 'Ausnahme abgelaufen oder ungültig' 'Expired or invalid exception') ($until)"
+                continue
+            fi
+        fi
         case "$mode" in
             disable|warn|assessment-only) EXCEPTION_MODE_BY_ID["$stable"]="$mode" ;;
             *) warn "Ignoring unsupported embedded exception mode for $stable: ${EMBEDDED_EXCEPTION_MODE[$stable]}" ;;
@@ -353,12 +323,12 @@ load_embedded_exception_definitions() {
             warn "Ignoring embedded exception reason for unknown check ID: $stable"
             continue
         fi
-        EXCEPTION_REASON_BY_ID["$stable"]="$reason"
+        if [[ -n ${EXCEPTION_MODE_BY_ID[$stable]:-} ]]; then EXCEPTION_REASON_BY_ID["$stable"]="$reason"; fi
     done
 }
 
 ensure_governance_files() {
-    ensure_governance_directories
+    ensure_governance_directories || return 1
 }
 
 reload_governance_state() {
@@ -372,8 +342,7 @@ emit_embedded_check_catalog() {
 ' "$SCRIPT_VERSION"
     printf '# stable_id	legacy_key	severity	title	section	cis_controls	bsi_controls	stig_controls	notes
 '
-    for legacy in $(printf '%s
-' "${!CHECK_STABLE_ID[@]}" | sort); do
+    for legacy in $(printf '%s\n' "${!CHECK_STABLE_ID[@]}" | sort); do
         stable="${CHECK_STABLE_ID[$legacy]}"
         severity="${CHECK_SEVERITY[$legacy]}"
         title="${CHECK_TITLE[$legacy]}"
@@ -395,11 +364,10 @@ emit_embedded_exceptions_view() {
 '
     printf '# stable_id	mode	reason	legacy_key	title
 '
-    for stable in $(printf '%s
-' "${!CHECK_LEGACY_BY_STABLE_ID[@]}" | sort); do
-        mode="${EMBEDDED_EXCEPTION_MODE[$stable]:-}"
-        reason="${EMBEDDED_EXCEPTION_REASON[$stable]:-}"
-        [[ -n "$mode" || -n "$reason" ]] || continue
+    for stable in $(printf '%s\n' "${!CHECK_LEGACY_BY_STABLE_ID[@]}" | sort); do
+        mode="${EXCEPTION_MODE_BY_ID[$stable]:-}"
+        reason="${EXCEPTION_REASON_BY_ID[$stable]:-} ${EMBEDDED_EXCEPTION_UNTIL[$stable]:-}"
+        [[ -n "$mode" ]] || continue
         legacy="${CHECK_LEGACY_BY_STABLE_ID[$stable]}"
         printf '%s	%s	%s	%s	%s
 '             "$stable" "${mode:-<unset>}" "${reason:-<unset>}" "$legacy" "$(lookup_check_title "$legacy")"
@@ -423,12 +391,12 @@ open_embedded_script_editor() {
     editor="$(preferred_editor 2>/dev/null || true)"
     if [[ -z "$editor" ]]; then
         warn "No editor found (EDITOR/nano/vim/vi)."
-        read -rp "$( [[ "$UI_LANG" == "de" ]] && echo 'Enter zum Fortfahren' || echo 'Press Enter to continue' )" _ </dev/tty
+        read_tty -rp "$( [[ "$UI_LANG" == "de" ]] && echo 'Enter zum Fortfahren' || echo 'Press Enter to continue' )" _
         return 1
     fi
     if [[ ! -w "$script_path" ]]; then
         warn "Script file is not writable: $script_path"
-        read -rp "$( [[ "$UI_LANG" == "de" ]] && echo 'Enter zum Fortfahren' || echo 'Press Enter to continue' )" _ </dev/tty
+        read_tty -rp "$( [[ "$UI_LANG" == "de" ]] && echo 'Enter zum Fortfahren' || echo 'Press Enter to continue' )" _
         return 1
     fi
     "$editor" "$script_path"
@@ -466,24 +434,25 @@ lookup_check_controls_compact() {
 get_section_related_checks() {
     case "$1" in
         ssh_key|configure_ssh_key_and_users) echo "SSH_KEY_GEN" ;;
-        unattended_upgrades|configure_unattended_upgrades) echo "UNATTENDED_UPGRADES" ;;
+        upgrades|unattended_upgrades|configure_unattended_upgrades) echo "UNATTENDED_UPGRADES" ;;
         ssh|ssh_hardening|ssh_baseline|configure_ssh_hardening) echo "SSH_HARDENING SSH_ROOT_LOGIN SSH_PASSWORD_AUTH SSH_X11 SSH_AGENT_FWD SSH_TCP_FWD SSH_GRACE_TIME SSH_MAX_AUTH SSH_CRYPTO_POLICY" ;;
         ssh_crypto) echo "SSH_CRYPTO_POLICY" ;;
-        ssh_google_2fa|google_2fa|ssh_2fa|configure_google_2fa) echo "SSH_GOOGLE_2FA" ;;
+        2fa|ssh_google_2fa|google_2fa|ssh_2fa|configure_google_2fa) echo "SSH_GOOGLE_2FA" ;;
         ufw|configure_ufw) echo "UFW_ACTIVE" ;;
         fail2ban|configure_fail2ban) echo "FAIL2BAN" ;;
         clamav|configure_clamav) echo "CLAMAV" ;;
         auditd|audit|configure_auditd) echo "AUDITD AUDITD_EXTENDED" ;;
         aide|configure_aide) echo "AIDE" ;;
         apparmor|configure_apparmor_enforce) echo "APPARMOR" ;;
-        sysctl|configure_sysctl) echo "SYSCTL CORE_DUMPS" ;;
+        sysctl|configure_sysctl) echo "SYSCTL" ;;
+        coredumps|core_dumps|configure_core_dumps) echo "CORE_DUMPS" ;;
         journald|configure_journald) echo "" ;;
-        filesystem|configure_filesystem_hardening) echo "FSTAB_HARDENING" ;;
+        fstab|filesystem|configure_filesystem_hardening) echo "FSTAB_HARDENING" ;;
         modules|module_blacklist|configure_module_blacklist) echo "MODULE_BLACKLIST" ;;
         pam|pam_hardening|configure_pam_hardening) echo "PAM_PWQUALITY PAM_FAILLOCK ROOT_LOCKED" ;;
         banner|banners|configure_login_banners) echo "LOGIN_BANNER" ;;
         sudoers|sudoers_tty|configure_sudoers_tty) echo "SUDOERS_TTY" ;;
-        login_umask|umask|system_umask|configure_login_umask) echo "LOGIN_UMASK" ;;
+        login_umask|umask|system_umask|configure_login_umask) echo "LOGIN_UMASK SERVICE_UMASK" ;;
         suid_sgid|suidsgid|configure_suid_sgid_inventory) echo "SUID_SGID_BASELINE" ;;
         ntp) echo "NTP" ;;
         *) echo "" ;;
@@ -518,13 +487,12 @@ rollback_report_reset() {
 }
 
 rollback_report_add_unique() {
-    local array_name="$1" message="$2"
-    eval "local current=(\"\${${array_name}[@]}\")"
-    local item
-    for item in "${current[@]}"; do
+    local -n report_items="$1"
+    local message="$2" item
+    for item in "${report_items[@]}"; do
         [[ "$item" == "$message" ]] && return 0
     done
-    eval "${array_name}+=(\"\$message\")"
+    report_items+=("$message")
 }
 
 rollback_report_reverted()   { rollback_report_add_unique "ROLLBACK_ITEMS_REVERTED" "$1"; }
@@ -544,7 +512,7 @@ register_expected_red_for_component() {
 }
 
 write_rollback_action_report() {
-    ensure_governance_directories
+    ensure_governance_directories || return 1
     mkdir -p "$(dirname "$ROLLBACK_ACTION_REPORT")" 2>/dev/null || true
     {
         echo "Rollback action report ($(date '+%Y-%m-%d %H:%M:%S'))"
@@ -570,24 +538,23 @@ write_rollback_action_report() {
             printf '%s\n' "${ROLLBACK_ITEMS_MANUAL[@]}"
         fi
         echo
-        echo "[EXPECTED_RED_AFTER_ROLLBACK]"
+        echo "[CHECKS_TO_REPEAT]"
         if (( ${#ROLLBACK_ITEMS_EXPECT_RED[@]} == 0 )); then
             echo "none"
         else
             printf '%s\n' "${ROLLBACK_ITEMS_EXPECT_RED[@]}"
         fi
         echo
-        echo "# Note:"
-        echo "# Expected RED means: these managed checks should typically become RED again after rollback"
-        echo "# unless the system is still compliant because of pre-existing or externally managed controls."
+        echo "# Reassess the affected controls with --assess --details."
     } > "$ROLLBACK_ACTION_REPORT"
 }
 
 write_compliance_report() {
     $DRY_RUN && return 0
     $ASSESS_ONLY && return 0
-    ensure_governance_directories
-    mkdir -p "$(dirname "$COMPLIANCE_REPORT")" 2>/dev/null || true
+    ensure_governance_directories || return 1
+    local tmp
+    tmp=$(mktemp "$GOVERNANCE_REPORT_DIR/.report.XXXXXXXX") || return 1
     local id entry raw desc normalized stable severity title mode reason cis bsi stig section
     {
         printf '# compliance report generated by security_script.sh v%s at %s\n' "$SCRIPT_VERSION" "$(date '+%Y-%m-%d %H:%M:%S')"
@@ -611,7 +578,7 @@ write_compliance_report() {
                 "$stable" "$id" "$severity" "$raw" "$normalized" "$mode" "$title" "$section" \
                 "$cis" "$bsi" "$stig" "$reason" "$(printf '%s' "$desc" | tr '\t' ' ' | tr '\n' ' ')"
         done
-    } > "$COMPLIANCE_REPORT"
+    } > "$tmp" && mv -fT -- "$tmp" "$COMPLIANCE_REPORT" || { rm -f -- "$tmp"; return 1; }
 }
 
 preferred_editor() {
@@ -623,38 +590,23 @@ preferred_editor() {
     return 1
 }
 
-open_text_file_in_editor() {
-    local title="$1" file="$2"
-    open_embedded_script_editor "$title" "$file"
-}
-
 describe_action() {
     local key="$1"
     case "$UI_LANG:$key" in
         de:ssh_key) info "SSH-Schlüssel ersetzen Passwort-Logins durch starke, kryptografische Anmeldung und senken das Risiko von Brute-Force-Angriffen. Das ist die empfohlene Basis für einen sicheren Remote-Zugang." ;;
         en:ssh_key) info "SSH keys replace password logins with strong cryptographic authentication and reduce brute-force risk. This is the recommended baseline for secure remote access." ;;
-        de:upgrades) info "Unattended Upgrades installiert Sicherheitsupdates automatisch und schließt bekannte Lücken schneller. Dadurch sinkt das Zeitfenster, in dem ein ungepatchtes System angreifbar ist." ;;
-        en:upgrades) info "Unattended Upgrades installs security updates automatically and shortens exposure to known vulnerabilities. This reduces the time a system stays unpatched." ;;
         de:msmtp) info "MSMTP ermöglicht Mail-Benachrichtigungen des Systems, etwa für Reports oder Warnungen. Das ist hilfreich für Monitoring, aber keine Kernmaßnahme für jedes System." ;;
         en:msmtp) info "MSMTP enables system email notifications for reports and alerts. This is useful for monitoring, but not a core measure for every system." ;;
         de:ssh_hardening) info "SSH-Hardening reduziert unnötige Angriffsflächen wie Passwort-Login, Agent-Forwarding oder großzügige Timeouts. So wird der wichtigste Fernzugang des Servers deutlich robuster." ;;
         en:ssh_hardening) info "SSH hardening reduces attack surface by disabling risky options like password login, agent forwarding or loose timeouts. This makes the server's primary remote access much more robust." ;;
         de:twofa) info "Zwei-Faktor-Authentifizierung schützt den SSH-Zugang zusätzlich, falls ein Passwort oder Schlüssel kompromittiert wird. Sie ist wirksam, aber eher für gezielte Sicherheitsanforderungen oder exponierte Systeme gedacht." ;;
         en:twofa) info "Two-factor authentication adds an extra protection layer for SSH if a password or key is compromised. It is effective, but more suited to stricter requirements or exposed systems." ;;
-        de:fail2ban) info "Fail2ban erkennt wiederholte Fehlversuche in Logs und sperrt auffällige IP-Adressen temporär. Das bremst automatisierte Login-Angriffe auf SSH und andere Dienste deutlich aus." ;;
-        en:fail2ban) info "Fail2ban detects repeated failures in logs and temporarily blocks suspicious IP addresses. This significantly slows down automated login attacks against SSH and other services." ;;
         de:sshguard) info "SSHGuard ist ein zusätzlicher leichter Schutz gegen Brute-Force-Angriffe auf SSH. Er ist nützlich, aber bei bereits gut konfiguriertem Fail2ban oft optional." ;;
         en:sshguard) info "SSHGuard is an additional lightweight protection against SSH brute-force attacks. It is useful, but often optional when Fail2ban is already configured well." ;;
-        de:ufw) info "Eine Host-Firewall erlaubt nur wirklich benötigte Ports und blockiert alles andere. Das ist eine zentrale Netzwerkschutzmaßnahme, kann aber auf komplexen Hosts sorgfältige Planung erfordern." ;;
-        en:ufw) info "A host firewall allows only required ports and blocks everything else. This is a core network protection measure, but complex hosts may require careful planning." ;;
         de:journald) info "Eine Begrenzung der Journald-Größe verhindert, dass Logs unkontrolliert den Datenträger füllen. Das stabilisiert den Betrieb und schützt vor Speicherplatzproblemen durch Logfluten." ;;
         en:journald) info "Limiting journald size prevents logs from consuming disk space without bounds. This improves operational stability and protects against log-driven storage exhaustion." ;;
         de:clamav) info "ClamAV kann Dateien und Uploads auf bekannte Schadsoftware prüfen und ist besonders auf File- oder Mail-Servern nützlich. Auf reinen Minimalservern ist es eher optional als Pflicht." ;;
         en:clamav) info "ClamAV can scan files and uploads for known malware and is especially useful on file or mail servers. On minimal servers it is more optional than mandatory." ;;
-        de:sysctl) info "Sysctl-Hardening setzt Kernel- und Netzwerkparameter sicherer, etwa für Redirects, Source Routing oder Speicher- und Kernel-Schutz. Das ist eine wichtige Baseline, weil viele Schutzmechanismen direkt im Kernel greifen." ;;
-        en:sysctl) info "Sysctl hardening applies safer kernel and network parameters for topics such as redirects, source routing and memory/kernel protection. This is an important baseline because many protections act directly in the kernel." ;;
-        de:sudoers) info "Sudoers-Härtung verbessert das Verhalten privilegierter Befehle und erschwert Missbrauch offener Sitzungen. Das ist eine kleine, aber sinnvolle Maßnahme für Admin-Konten." ;;
-        en:sudoers) info "Sudoers hardening improves the handling of privileged commands and reduces abuse of open sessions. This is a small but useful safeguard for admin accounts." ;;
         de:auditd) info "auditd zeichnet sicherheitsrelevante Systemereignisse detailliert auf und unterstützt spätere Analyse sowie Compliance. Es ist besonders wertvoll, wenn Änderungen oder Angriffe nachvollzogen werden müssen." ;;
         en:auditd) info "auditd records security-relevant system events in detail and supports later analysis and compliance. It is especially valuable when changes or attacks must be traceable." ;;
         de:aide) info "AIDE erstellt eine Integritäts-Baseline wichtiger Dateien und erkennt spätere Manipulationen oder unerwartete Änderungen. Das hilft besonders bei forensischer Nachvollziehbarkeit und langfristiger Systemkontrolle." ;;
@@ -665,68 +617,16 @@ describe_action() {
         en:filesystem) info "Secure mount options such as noexec, nosuid and nodev make abuse of temporary filesystems harder. This reduces the chance that malicious code is executed directly from common staging locations." ;;
         de:modules) info "Das Blacklisting ungenutzter Kernel-Module verringert die Angriffsfläche des Systems. Was nicht geladen werden kann, kann auch nicht so leicht missbraucht werden." ;;
         en:modules) info "Blacklisting unused kernel modules reduces the system's attack surface. What cannot be loaded is harder to abuse." ;;
-        de:coredumps) info "Das Deaktivieren von Core Dumps verhindert, dass sensible Prozessdaten unkontrolliert auf der Platte landen. Das schützt vor Datenabfluss und reduziert forensische Altlasten auf Produktivsystemen." ;;
-        en:coredumps) info "Disabling core dumps prevents sensitive process memory from being written uncontrolled to disk. This reduces data exposure and unwanted forensic residue on production systems." ;;
-        de:pam) info "PAM-Hardening verbessert Passwortqualität und begrenzt Fehlversuche bei Logins. Dadurch werden schwache Kennwörter und Brute-Force-Angriffe deutlich schwieriger." ;;
-        en:pam) info "PAM hardening improves password quality and limits failed login attempts. This makes weak passwords and brute-force attacks significantly harder." ;;
-        de:banners) info "Login-Banner zeigen rechtliche und organisatorische Hinweise vor oder nach der Anmeldung an. Das ist vor allem für Compliance, Behörden- und Unternehmensumgebungen relevant." ;;
-        en:banners) info "Login banners display legal and organizational notices before or after authentication. This is mainly relevant for compliance and enterprise or public-sector environments." ;;
     esac
 }
 
 describe_detail() {
     local key="$1"
     case "$UI_LANG:$key" in
-        de:ssh_allowusers) info "AllowUsers begrenzt, welche lokalen Konten sich per SSH anmelden dürfen. Das reduziert die Angriffsfläche, wenn auf dem System mehrere Benutzer existieren." ;;
-        en:ssh_allowusers) info "AllowUsers restricts which local accounts may log in via SSH. This reduces attack surface when multiple users exist on the system." ;;
-        de:ssh_passwordauth) info "Das Deaktivieren der Passwortanmeldung erschwert Brute-Force- und Passwortspray-Angriffe direkt auf SSH. Nutze das nur, wenn bereits funktionierende Schlüssel hinterlegt sind." ;;
-        en:ssh_passwordauth) info "Disabling password login makes brute-force and password-spraying attacks against SSH much harder. Use it only when working SSH keys are already in place." ;;
-        de:ssh_challengeresponse) info "Challenge-Response-Logins können zusätzliche Passwortpfade offenhalten. Wenn du keine spezielle PAM-/OTP-Lösung brauchst, ist 'no' meist die sichere Wahl." ;;
-        en:ssh_challengeresponse) info "Challenge-response logins can keep extra password-style authentication paths open. If you do not need a specific PAM or OTP flow, 'no' is usually the safer choice." ;;
-        de:ssh_agentfwd) info "Agent-Forwarding erlaubt die Weitergabe deines lokalen SSH-Agenten an den Zielhost. Das ist praktisch, erhöht aber das Risiko bei kompromittierten Zwischenstationen." ;;
-        en:ssh_agentfwd) info "Agent forwarding lets your local SSH agent be forwarded to the remote host. This is convenient, but increases risk on compromised jump hosts or servers." ;;
-        de:ssh_tcpfwd) info "TCP-Forwarding erlaubt SSH-Tunnel über den Server. Wenn du das nicht brauchst, schließt 'no' eine oft unnötige Tunnel-Funktion." ;;
-        en:ssh_tcpfwd) info "TCP forwarding allows SSH tunnels through the server. If you do not need this, setting it to 'no' closes an often unnecessary tunneling capability." ;;
-        de:ssh_x11fwd) info "X11-Forwarding wird auf Servern selten benötigt und vergrößert die Angriffsfläche. Deshalb ist 'no' auf typischen Headless-Systemen sinnvoll." ;;
-        en:ssh_x11fwd) info "X11 forwarding is rarely needed on servers and increases attack surface. That is why 'no' is sensible on typical headless systems." ;;
-        de:ssh_logingracetime) info "Eine kürzere LoginGraceTime beendet hängende oder missbrauchte Anmeldeversuche schneller. Das reduziert die Zeit für langsame Brute-Force- oder Ressourcenangriffe." ;;
-        en:ssh_logingracetime) info "A shorter LoginGraceTime terminates hanging or abused login attempts sooner. This reduces exposure to slow brute-force or resource-draining attacks." ;;
-        de:ssh_maxauthtries) info "Weniger MaxAuthTries begrenzen die Anzahl falscher Versuche pro Verbindung. Das erschwert Passwort-Raten und unnötige Mehrfachversuche." ;;
-        en:ssh_maxauthtries) info "Lower MaxAuthTries limits the number of failed attempts per connection. This makes password guessing and repeated trials harder." ;;
-        de:ssh_maxsessions) info "Weniger parallele Sitzungen pro Verbindung verringern Missbrauchsmöglichkeiten und Ressourcenverbrauch. Für normale Admin-Zugriffe reichen kleine Werte meist aus." ;;
-        en:ssh_maxsessions) info "Fewer parallel sessions per connection reduce abuse options and resource usage. Small values are usually enough for normal admin access." ;;
-        de:ssh_clientaliveinterval) info "ClientAliveInterval erkennt tote oder verlassene Sitzungen früher. Das hilft, verwaiste SSH-Verbindungen sauber zu beenden." ;;
-        en:ssh_clientaliveinterval) info "ClientAliveInterval detects dead or abandoned sessions sooner. This helps clean up stale SSH connections." ;;
-        de:ssh_clientalivecountmax) info "ClientAliveCountMax legt fest, wie oft eine tote Sitzung toleriert wird, bevor sie beendet wird. Kleinere Werte schließen verwaiste Sitzungen schneller." ;;
-        en:ssh_clientalivecountmax) info "ClientAliveCountMax defines how often a dead session is tolerated before it is dropped. Lower values close stale sessions more quickly." ;;
-        de:ssh_permitrootlogin) info "Direkter Root-Login ist ein bevorzugtes Ziel von Angreifern. 'prohibit-password' oder 'no' reduziert dieses Risiko deutlich." ;;
-        en:ssh_permitrootlogin) info "Direct root login is a preferred target for attackers. 'prohibit-password' or 'no' reduces this risk significantly." ;;
-        de:ssh_permituserenvironment) info "Benutzerspezifische Umgebungsvariablen können SSH-Verhalten unerwartet beeinflussen. 'no' hält die Serverumgebung berechenbarer und robuster." ;;
-        en:ssh_permituserenvironment) info "User-controlled environment variables can influence SSH behavior in unexpected ways. 'no' keeps the server environment more predictable and robust." ;;
-        de:ssh_printlastlog) info "Die Anzeige des letzten erfolgreichen Logins hilft, verdächtige Zugriffe schneller zu bemerken. Das ist klein, aber für Administratoren nützlich." ;;
-        en:ssh_printlastlog) info "Showing the last successful login helps spot suspicious access more quickly. This is a small but useful aid for administrators." ;;
-        de:upgrades_periodic) info "Die empfohlenen Periodic-Einstellungen sorgen dafür, dass Updates zuverlässig geladen, installiert und aufgeräumt werden. Das verbessert die Patch-Hygiene des Systems." ;;
-        en:upgrades_periodic) info "The recommended periodic settings ensure updates are downloaded, installed and cleaned up reliably. This improves the system's patch hygiene." ;;
-        de:fail2ban_ignoreip) info "Mit ignoreip werden vertrauenswürdige lokale Netze vor versehentlichen Sperren geschützt. Trage hier nur Netze ein, denen du wirklich vertraust." ;;
-        en:fail2ban_ignoreip) info "ignoreip protects trusted local networks from accidental bans. Only add networks that you genuinely trust." ;;
         de:clamav_freshclam) info "freshclam lädt aktuelle Signaturen herunter, damit ClamAV neue Malware erkennen kann. Ohne frische Signaturen sinkt der Nutzen des Scanners deutlich." ;;
         en:clamav_freshclam) info "freshclam downloads current signatures so ClamAV can detect newer malware. Without fresh signatures, the scanner is much less useful." ;;
-        de:filesystem_mountopts) info "Sichere Mount-Optionen auf /tmp oder /dev/shm erschweren das direkte Ausführen oder Missbrauchen temporärer Dateien. Das ist besonders bei gemeinsam genutzten oder exponierten Hosts sinnvoll." ;;
-        en:filesystem_mountopts) info "Secure mount options on /tmp or /dev/shm make direct execution or abuse of temporary files harder. This is especially useful on shared or exposed hosts." ;;
-        de:pam_pwquality) info "pwquality erzwingt Mindestlänge und Komplexität für Kennwörter. Dadurch werden triviale oder sehr schwache Passwörter deutlich seltener." ;;
-        en:pam_pwquality) info "pwquality enforces minimum length and complexity for passwords. This makes trivial or very weak passwords much less likely." ;;
-        de:pam_faillock) info "faillock begrenzt wiederholte Fehlversuche bei der Anmeldung und verlangsamt Brute-Force-Angriffe deutlich. Auf Produktivsystemen ist das meist eine sinnvolle Baseline." ;;
-        en:pam_faillock) info "faillock limits repeated failed login attempts and significantly slows brute-force attacks. On production systems, this is usually a sensible baseline." ;;
-        de:root_lock) info "Ein gesperrtes Root-Konto verhindert direkte Passwortanmeldungen als root. Administration sollte stattdessen über sudo und nachvollziehbare Benutzerkonten erfolgen." ;;
-        en:root_lock) info "A locked root account prevents direct password logins as root. Administration should instead happen via sudo and traceable user accounts." ;;
-        de:banners_apply) info "Der Banner weist vor der Anmeldung auf autorisierte Nutzung und mögliche Überwachung hin. Das ist vor allem für Compliance- und Unternehmensumgebungen nützlich." ;;
-        en:banners_apply) info "The banner warns about authorized use and possible monitoring before login. This is especially useful in compliance and enterprise environments." ;;
-        de:sudo_ttytickets) info "tty_tickets trennt sudo-Anmeldungen pro Terminal-Sitzung. Dadurch kann ein offenes Terminal nicht automatisch andere Sitzungen mit privilegierten Rechten mitziehen." ;;
-        en:sudo_ttytickets) info "tty_tickets separates sudo authentication per terminal session. This prevents one open terminal from automatically granting elevated rights to another session." ;;
         de:modules_blacklist) info "Ungenutzte Kernel-Module zu sperren reduziert die Angriffsfläche des laufenden Kernels. Das ist besonders sinnvoll, wenn bestimmte Altprotokolle oder Dateisysteme nie gebraucht werden." ;;
         en:modules_blacklist) info "Blocking unused kernel modules reduces the attack surface of the running kernel. This is especially useful when legacy protocols or filesystems are never needed." ;;
-        de:coredumps_disable) info "Wenn Core Dumps deaktiviert sind, landen keine Speicherabbilder mit potenziell sensiblen Daten auf der Platte. Das ist auf Produktivsystemen meist die sicherere Standardeinstellung." ;;
-        en:coredumps_disable) info "When core dumps are disabled, no memory images containing potentially sensitive data are written to disk. This is usually the safer default on production systems." ;;
         de:aide_reinit) info "Eine neue AIDE-Baseline ersetzt den bisherigen Referenzzustand. Das sollte nur nach bewusst geprüften Änderungen gemacht werden, sonst werden Manipulationen versehentlich als normal übernommen." ;;
         en:aide_reinit) info "A new AIDE baseline replaces the previous reference state. Do this only after consciously verified changes, otherwise tampering may accidentally be accepted as normal." ;;
     esac
@@ -735,76 +635,6 @@ describe_detail() {
 tr_msg() {
     local key="$1"
     case "$UI_LANG:$key" in
-        de:language_prompt) echo "Sprache wählen / Select language:" ;;
-        en:language_prompt) echo "Select language / Sprache wählen:" ;;
-        de:start_mode) echo "Startmodus wählen:" ;;
-        en:start_mode) echo "Select startup mode:" ;;
-        de:menu_1) echo "Prüfung              (Nur Scan, keine Änderungen)" ;;
-        en:menu_1) echo "Assessment           (Scan only, no changes)" ;;
-        de:menu_2) echo "Empfohlene Härtung   (nur empfohlene Standardmaßnahmen)" ;;
-        en:menu_2) echo "Recommended hardening (recommended standard measures only)" ;;
-        de:menu_3) echo "Schritt für Schritt  (alle Bereiche einzeln durchgehen)" ;;
-        en:menu_3) echo "Step by step         (review all areas one by one)" ;;
-        de:menu_4) echo "Vollautomatisch      (Liest security_config.env)" ;;
-        en:menu_4) echo "Fully automatic      (Reads security_config.env)" ;;
-        de:menu_5) echo "Vollständiger Rollback (ohne Rückfragen)" ;;
-        en:menu_5) echo "Full rollback        (without further prompts)" ;;
-        de:menu_6) echo "Selektives Entfernen (Auswahlmenü mit Erkennung)" ;;
-        en:menu_6) echo "Selective removal    (detection + selection menu)" ;;
-        de:menu_7) echo "Expertenmodus        (Profile / Spezialfälle)" ;;
-        en:menu_7) echo "Expert mode          (profiles / special cases)" ;;
-        de:menu_8) echo "Logs / Reports       (AIDE, Fail2ban, Auditd, Script-Logs)" ;;
-        en:menu_8) echo "Logs / reports       (AIDE, Fail2ban, Auditd, script logs)" ;;
-        de:menu_prompt) echo "Modus [1-8]: " ;;
-        en:menu_prompt) echo "Mode [1-8]: " ;;
-        de:mode_1_ok) echo "Modus 1: Prüfung" ;;
-        en:mode_1_ok) echo "Mode 1: Assessment" ;;
-        de:mode_2_ok) echo "Modus 2: Empfohlene Härtung" ;;
-        en:mode_2_ok) echo "Mode 2: Recommended hardening" ;;
-        de:mode_3_ok) echo "Modus 3: Härtung Schritt für Schritt" ;;
-        en:mode_3_ok) echo "Mode 3: Step-by-step hardening" ;;
-        de:mode_4_ok) echo "Modus 4: Vollautomatisch" ;;
-        en:mode_4_ok) echo "Mode 4: Fully automatic" ;;
-        de:mode_5_ok) echo "Modus 5: Vollständiger Rollback" ;;
-        en:mode_5_ok) echo "Mode 5: Full rollback" ;;
-        de:config_file) echo "Config-Datei" ;;
-        en:config_file) echo "Config file" ;;
-        de:set_recommended_prefix) echo "  Auf '" ;;
-        en:set_recommended_prefix) echo "  Set '" ;;
-        de:set_recommended_suffix) echo "' setzen?" ;;
-        en:set_recommended_suffix) echo "'?" ;;
-        de:no_key_warning) echo "  WARNUNG: Kein Ed25519-Key gefunden — Deaktivierung sperrt dich aus!" ;;
-        en:no_key_warning) echo "  WARNING: No Ed25519 key found — disabling this may lock you out!" ;;
-        de:restore_backup_prompt) echo "Backup wiederherstellen?" ;;
-        en:restore_backup_prompt) echo "Restore a backup?" ;;
-        de:mode_6_ok) echo "Modus 6: Selektives Entfernen" ;;
-        en:mode_6_ok) echo "Mode 6: Selective removal" ;;
-        de:mode_7_ok) echo "Modus 7: Expertenmodus" ;;
-        en:mode_7_ok) echo "Mode 7: Expert mode" ;;
-        de:mode_8_ok) echo "Modus 8: Logs / Reports" ;;
-        en:mode_8_ok) echo "Mode 8: Logs / reports" ;;
-        de:invalid_selection) echo "Ungültige Auswahl. Bitte 1-8 eingeben." ;;
-        en:invalid_selection) echo "Invalid selection. Please enter 1-8." ;;
-        de:selective_menu_title) echo "Erkannte entfern- oder rücksetzbare Komponenten:" ;;
-        en:selective_menu_title) echo "Detected removable / resettable components:" ;;
-        de:mark_all) echo "Alle markieren" ;;
-        en:mark_all) echo "Select all" ;;
-        de:clear_all) echo "Alle abwählen" ;;
-        en:clear_all) echo "Clear all" ;;
-        de:apply_selection) echo "Auswahl übernehmen" ;;
-        en:apply_selection) echo "Apply selection" ;;
-        de:enter_apply_hint) echo "Enter = Auswahl übernehmen, wenn bereits etwas markiert ist" ;;
-        en:enter_apply_hint) echo "Enter = apply selection when at least one item is selected" ;;
-        de:cancel) echo "Abbrechen" ;;
-        en:cancel) echo "Cancel" ;;
-        de:toggle_prompt) echo "Auswahl (Nummern/CSV zum Umschalten): " ;;
-        en:toggle_prompt) echo "Selection (numbers/CSV to toggle): " ;;
-        de:nothing_selected) echo "Es wurde nichts ausgewählt." ;;
-        en:nothing_selected) echo "Nothing has been selected." ;;
-        de:no_removable) echo "Es wurden keine entfernbaren bzw. zurücksetzbaren Komponenten erkannt." ;;
-        en:no_removable) echo "No removable or resettable components were detected." ;;
-        de:aborted_selective) echo "Selektives Entfernen abgebrochen." ;;
-        en:aborted_selective) echo "Selective removal cancelled." ;;
         de:profile_prompt) echo "Härtungsprofil wählen:" ;;
         en:profile_prompt) echo "Select hardening profile:" ;;
         de:profile_default) echo "Profil [2]: " ;;
@@ -823,26 +653,18 @@ tr_msg() {
         en:profile_invalid) echo "Invalid profile. Allowed: safe|server|strict|container-host|nextcloud-host" ;;
         de:profile_selected) echo "Aktives Profil" ;;
         en:profile_selected) echo "Active profile" ;;
-        de:interactive_plan_recommended) echo "Interaktive Strategie: nur empfohlene Standardmaßnahmen" ;;
-        en:interactive_plan_recommended) echo "Interactive strategy: recommended standard measures only" ;;
-        de:interactive_plan_step) echo "Interaktive Strategie: alle Bereiche Schritt für Schritt" ;;
-        en:interactive_plan_step) echo "Interactive strategy: review all areas step by step" ;;
+        de:interactive_plan_recommended) echo "Empfohlene Maßnahmen für diesen Server" ;;
+        en:interactive_plan_recommended) echo "Recommended settings for this server" ;;
+        de:interactive_plan_step) echo "Wähle die gewünschten Abschnitte aus." ;;
+        en:interactive_plan_step) echo "Choose the sections to configure." ;;
         de:interactive_plan_expert) echo "Interaktive Strategie: Expertenmodus mit Profilen" ;;
         en:interactive_plan_expert) echo "Interactive strategy: expert mode with profiles" ;;
-        de:recommended_intro_1) echo "Dieser Modus setzt empfohlene Standardmaßnahmen für typische Debian-/Ubuntu-Server um." ;;
-        en:recommended_intro_1) echo "This mode applies recommended baseline measures for typical Debian/Ubuntu servers." ;;
-        de:recommended_intro_2) echo "Spezialfälle wie 2FA, Mail-Benachrichtigungen und Expertenprofile werden dabei übersprungen; kontextabhängige Container-Empfehlungen werden zusätzlich berücksichtigt." ;;
-        en:recommended_intro_2) echo "Special cases such as 2FA, mail notifications and expert profiles are skipped in this mode; context-aware container recommendations are considered additionally." ;;
-        de:recommended_intro_3) echo "Vor Änderungen wird geprüft, gesichert und nur bei Bedarf nachgefragt." ;;
-        en:recommended_intro_3) echo "Before changes, the system is checked, backed up and prompts appear only where needed." ;;
         de:context_detected_prefix) echo "Kontext anhand laufender Container erkannt" ;;
         en:context_detected_prefix) echo "Context detected from running containers" ;;
         de:context_recommend_prefix) echo "Auf diesem Host zusätzlich empfohlen" ;;
         en:context_recommend_prefix) echo "Additionally recommended on this host" ;;
         de:context_no_match) echo "Kein spezieller Datei-/Mail-/Nextcloud-Kontext per docker ps -a erkannt" ;;
         en:context_no_match) echo "No special file/mail/Nextcloud context detected via docker ps -a" ;;
-        de:please_enter_1_2) echo "Bitte 1 oder 2 eingeben." ;;
-        en:please_enter_1_2) echo "Please enter 1 or 2." ;;
         de:skip_list_prefix) echo "In diesem Modus übersprungen" ;;
         en:skip_list_prefix) echo "Skipped in this mode" ;;
         de:aide_timeout_disabled) echo "AIDE-Init-Timeout: deaktiviert" ;;
@@ -855,109 +677,17 @@ tr_msg() {
         en:log_changes_label) echo "Script changes" ;;
         de:txlog_label) echo "Transaktionslog" ;;
         en:txlog_label) echo "Transaction log" ;;
-        de:txlog_label_with_rb) echo "Transaktionslog (für Rollback)" ;;
-        en:txlog_label_with_rb) echo "Transaction log (for rollback)" ;;
-        de:summary_label) echo "Übersicht" ;;
-        en:summary_label) echo "Summary" ;;
-        de:invalid_number) echo "Ungültige Nummer" ;;
-        en:invalid_number) echo "Invalid number" ;;
-        de:invalid_input) echo "Ungültige Eingabe" ;;
-        en:invalid_input) echo "Invalid input" ;;
-        de:no_valid_targets) echo "Keine gültigen Ziele ausgewählt." ;;
-        en:no_valid_targets) echo "No valid targets selected." ;;
-        de:selected_targets) echo "Ausgewählte Ziele" ;;
-        en:selected_targets) echo "Selected targets" ;;
-        de:confirm_selective_remove) echo "Ausgewählte Komponenten jetzt entfernen bzw. zurücksetzen?" ;;
-        en:confirm_selective_remove) echo "Remove or reset the selected components now?" ;;
-        de:archive_txlog_ok) echo "Transaktionslog archiviert" ;;
-        en:archive_txlog_ok) echo "Archived transaction log" ;;
-        de:archive_txlog_fail) echo "Konnte Transaktionslog nicht archivieren." ;;
-        en:archive_txlog_fail) echo "Could not archive transaction log." ;;
-        de:result_label) echo "Ergebnis" ;;
-        en:result_label) echo "Result" ;;
-        de:matrix_green) echo "★★★★★  MATRIX: GRÜN — System entspricht der Hardening-Baseline  ★★★★★" ;;
-        en:matrix_green) echo "★★★★★  MATRIX: GREEN — System matches the hardening baseline  ★★★★★" ;;
-        de:matrix_warn_prefix) echo "★★★★☆  MATRIX:" ;;
-        en:matrix_warn_prefix) echo "★★★★☆  MATRIX:" ;;
-        de:matrix_warn_suffix) echo "offene Finding(s) — Härtung empfohlen" ;;
-        en:matrix_warn_suffix) echo "open finding(s) — hardening recommended" ;;
-        de:matrix_red_prefix) echo "★★☆☆☆  MATRIX: ROT —" ;;
-        en:matrix_red_prefix) echo "★★☆☆☆  MATRIX: RED —" ;;
-        de:matrix_red_suffix) echo "Finding(s) offen — Sofortmaßnahmen erforderlich" ;;
-        en:matrix_red_suffix) echo "finding(s) open — immediate action required" ;;
-        de:run_without_assess) echo "Ohne --assess starten, um Härtung anzuwenden." ;;
-        en:run_without_assess) echo "Run without --assess to apply hardening." ;;
-        de:step_intro) echo "Dieser Modus geht alle Bereiche einzeln durch, ohne Profilwissen vorauszusetzen." ;;
-        en:step_intro) echo "This mode walks through all areas one by one without requiring profile knowledge." ;;
-        de:own_risk) echo "Auf eigene Gefahr! Vorher Backups erstellen (z.B. Proxmox Snapshot)." ;;
-        en:own_risk) echo "At your own risk. Create backups first, for example a Proxmox snapshot." ;;
-        de:start_hardening) echo "Härtung starten?" ;;
-        en:start_hardening) echo "Start hardening?" ;;
-        de:aborted) echo "Abgebrochen." ;;
-        en:aborted) echo "Cancelled." ;;
         de:aborted_ctrlc) echo "Vorgang durch Benutzer mit Strg+C abgebrochen." ;;
         en:aborted_ctrlc) echo "Operation aborted by user with Ctrl+C." ;;
-        de:no_open_findings_mode) echo "Keine offenen Findings erkannt — in diesem Modus sind keine weiteren Änderungen nötig." ;;
-        en:no_open_findings_mode) echo "No open findings detected — no further changes are needed in this mode." ;;
-        de:manual_step_mode_hint) echo "Wenn du Maßnahmen trotzdem manuell durchgehen willst, nutze 'Schritt für Schritt'." ;;
-        en:manual_step_mode_hint) echo "If you still want to review measures manually, use 'Step by step'." ;;
-        de:no_relevant_findings_mode) echo "Es wurden keine in diesem Modus bearbeitbaren offenen Findings erkannt." ;;
-        en:no_relevant_findings_mode) echo "No open findings relevant to this mode were detected." ;;
-        de:open_points_special) echo "Offene Punkte betreffen entweder übersprungene Spezialfälle oder sind bereits manuell abgearbeitet." ;;
-        en:open_points_special) echo "Open points either belong to skipped special cases or were already handled manually." ;;
-        de:pre_assessment) echo "Bewertung vor der Härtung:" ;;
-        en:pre_assessment) echo "Pre-Hardening Assessment:" ;;
-        de:post_assessment) echo "Bewertung nach der Härtung:" ;;
-        en:post_assessment) echo "Post-Hardening Assessment:" ;;
-        de:manage_backups) echo "Backups verwalten?" ;;
-        en:manage_backups) echo "Manage backups?" ;;
-        de:done_green) echo "║  ✔  Script abgeschlossen — MATRIX VOLLSTÄNDIG GRÜN          ║" ;;
-        en:done_green) echo "║  ✔  Script completed — MATRIX FULLY GREEN                   ║" ;;
-        de:done_red_prefix) echo "║  ✘  Script abgeschlossen —" ;;
-        en:done_red_prefix) echo "║  ✘  Script completed —" ;;
-        de:done_red_suffix) echo "Finding(s) verbleiben         ║" ;;
-        en:done_red_suffix) echo "finding(s) remain            ║" ;;
-        de:reboot_recommended) echo "⚠  REBOOT empfohlen für vollständige Wirkung aller Kernel-Änderungen!" ;;
-        en:reboot_recommended) echo "⚠  REBOOT recommended for full effect of all kernel-related changes!" ;;
-        de:dry_run_no_changes) echo "*** DRY-RUN: Keine Änderungen vorgenommen ***" ;;
-        en:dry_run_no_changes) echo "*** DRY-RUN: No changes were made ***" ;;
-        de:save_ssh_changes) echo "SSH-Änderungen speichern?" ;;
-        en:save_ssh_changes) echo "Save SSH changes?" ;;
-        de:ssh_password_still_yes) echo "PasswordAuthentication ist effektiv weiterhin" ;;
-        en:ssh_password_still_yes) echo "PasswordAuthentication is still effectively" ;;
-        de:check_include_files) echo "Prüfe andere Include-Dateien unter /etc/ssh/sshd_config.d/." ;;
-        en:check_include_files) echo "Check other include files under /etc/ssh/sshd_config.d/." ;;
-        de:auditd_check_hint) echo "Prüfe: journalctl -u auditd -xe und ob Kernel-Auditing verfügbar ist." ;;
-        en:auditd_check_hint) echo "Check: journalctl -u auditd -xe and whether kernel auditing is available." ;;
         *) echo "$key" ;;
     esac
 }
 
 select_ui_language() {
-    if $CLI_LANG_SET; then
-        return 0
-    fi
-
-    if (( ORIGINAL_ARGC == 0 )); then
-        echo
-        echo -e "${C_BOLD}${C_CYAN}$(tr_msg language_prompt)${C_RESET}"
-        echo "  1) Deutsch"
-        echo "  2) English"
-        local lang_choice=""
-        while true; do
-            read -rp "[1-2] [1]: " lang_choice </dev/tty
-            lang_choice=${lang_choice:-1}
-            case "$lang_choice" in
-                1) UI_LANG="de"; break ;;
-                2) UI_LANG="en"; break ;;
-                *) warn "$(tr_msg please_enter_1_2)" ;;
-            esac
-        done
-    else
-        case "${LANG:-}" in
-            en*|C.UTF-8) UI_LANG="en" ;;
-            *) UI_LANG="de" ;;
-        esac
+    if ! $CLI_LANG_SET && (( ORIGINAL_ARGC == 0 )); then
+        local lang_choice
+        read_tty -rp "Deutsch [1] / English [2]  " lang_choice
+        if [[ $lang_choice == 2 ]]; then UI_LANG=en; else UI_LANG=de; fi
     fi
 }
 
@@ -968,7 +698,7 @@ normalize_csv_list() {
         item="${item// /}"
         [[ -z "$item" ]] && continue
         [[ ",$out," == *",$item,"* ]] && continue
-        [[ -n "$out" ]] && out+="," 
+        [[ -n "$out" ]] && out+=","
         out+="$item"
     done
     echo "$out"
@@ -1010,7 +740,7 @@ select_hardening_profile() {
         echo "  5) $(tr_msg profile_nextcloud)"
         local profile_choice=""
         while true; do
-            read -rp "$(tr_msg profile_default)" profile_choice </dev/tty
+            read_tty -rp "$(tr_msg profile_default)" profile_choice
             profile_choice=${profile_choice:-2}
             case "$profile_choice" in
                 1) ACTIVE_PROFILE="safe"; break ;;
@@ -1138,12 +868,11 @@ apply_profile_defaults() {
     $ROLLBACK_MODE && return 0
     $SELECTIVE_REMOVE_MODE && return 0
     local profile="${AUTO_PROFILE:-$ACTIVE_PROFILE}"
-    validate_profile_name "$profile" || { warn "$(tr_msg profile_invalid)"; profile="server"; }
+    validate_profile_name "$profile" || { warn "$(tr_msg profile_invalid)"; return 1; }
     ACTIVE_PROFILE="$profile"
 
     if $INTERACTIVE_RECOMMENDED_MODE; then
-        detect_host_runtime_context
-        append_skip_sections "ssh_key,msmtp,2fa,sshguard,ufw"
+        append_skip_sections "ssh_key,msmtp,2fa,sshguard,fstab,modules,apparmor"
         # Recommended mode should actively offer minimum baseline fixes for real RED findings.
         # Keep only clearly optional extras skipped here; do not skip auditd/AIDE baseline fixes.
         local recommended_extra="${HOST_CONTEXT_EXTRA_RECOMMENDATIONS:-}"
@@ -1200,7 +929,7 @@ apply_profile_defaults() {
 
     if $PROFILE_SELECTED || $AUTO_MODE || $EXPERT_PROFILE_MODE; then
         info "$(tr_msg profile_selected): $ACTIVE_PROFILE"
-        [[ -n "${AUTO_SKIP_SECTIONS:-}" ]] && info "Profile skips: $AUTO_SKIP_SECTIONS"
+        [[ -n "${AUTO_SKIP_SECTIONS:-}" ]] && info "$(ui 'Ausgelassen' 'Skipped') $AUTO_SKIP_SECTIONS"
         if [[ "$AIDE_INIT_TIMEOUT" == "0" ]]; then
             info "$(tr_msg aide_timeout_disabled)"
         else
@@ -1224,18 +953,22 @@ show_diff_preview() {
 install_managed_file() {
     local target="$1" temp_file="$2" mode="${3:-644}" owner="${4:-}" group="${5:-}"
     local existed=false needs_update=true current_mode=""
+    if [[ -L $target || ( -e $target && ! -f $target ) ]]; then
+        error "$(ui 'Unsicheres Dateiziel' 'Unsafe file target') $target"
+        return 2
+    fi
     [[ -f "$target" ]] && existed=true
 
     if $existed && cmp -s "$target" "$temp_file" 2>/dev/null; then
         current_mode=$(stat -c '%a' "$target" 2>/dev/null || true)
-        if [[ -z "$mode" || "$current_mode" == "$mode" ]]; then
+        if [[ -z "$mode" || "$current_mode" == "${mode#0}" ]]; then
             needs_update=false
         fi
     fi
 
     if $DRY_RUN; then
         if $needs_update; then
-            if [[ "$target" == */.msmtprc ]]; then
+            if [[ "$target" == */.msmtprc || "$target" == /etc/msmtprc ]]; then
                 dry_run_echo "Update $target (credentials hidden)"
             else
                 show_diff_preview "$target" "$temp_file" "$target"
@@ -1252,16 +985,19 @@ install_managed_file() {
         return 1
     fi
 
-    mkdir -p "$(dirname "$target")" 2>/dev/null || true
+    mkdir -p "$(dirname "$target")" || return 2
     backup_file "$target" || return 2
-    if ! install -m "$mode" "$temp_file" "$target"; then
+    local staged
+    staged=$(mktemp -- "${target}.new.XXXXXXXX") || return 2
+    if ! install -m "$mode" "$temp_file" "$staged" ||
+       { [[ -n $owner ]] && ! chown "${owner}${group:+:$group}" "$staged"; } ||
+       ! mv -fT -- "$staged" "$target"; then
+        rm -f -- "$staged"
         rm -f "$temp_file" 2>/dev/null || true
         error "Could not install managed file: $target"
         return 2
     fi
-    if [[ -n "$owner" ]]; then
-        chown "${owner}${group:+:$group}" "$target"
-    fi
+
     if $existed; then
         log_change "MODIFIED:$target"
     else
@@ -1273,76 +1009,25 @@ install_managed_file() {
 }
 
 
-
-list_script_managed_files() {
-    printf '%s\n' \
-        "$SYSCTL_CONFIG_FILE" "$SUDOERS_TTY_FILE" "$MODPROBE_BLACKLIST" "$LIMITS_CONF" "$FAILLOCK_CONF" "$PWQUALITY_CONF" \
-        "$LOGIN_DEFS_FILE" "$PROFILE_UMASK_FILE" "$SYSTEM_UMASK_SYSTEMD_DROPIN" "$USER_UMASK_SYSTEMD_DROPIN" "$SUID_SGID_AUDIT_SCRIPT" "$SUID_SGID_AUDIT_BASELINE" "$SUID_SGID_AUDIT_REPORT" "$SUID_SGID_AUDIT_CRON" \
-        "$BANNER_FILE" "$MOTD_FILE" "$AIDE_CRON" "$AIDE_LOCAL_EXCLUDES" "$AUDITD_RULES" "$SSHD_HARDENING_DROPIN" "$SSHD_HARDENING_DROPIN_LEGACY" \
-        "/etc/systemd/journald.conf" "/etc/ssh/sshd_config"
-}
-
-capture_managed_state() {
-    local outfile="$1" f
-    : > "$outfile"
-    while IFS= read -r f; do
-        [[ -e "$f" ]] || continue
-        sha256sum "$f" >> "$outfile" 2>/dev/null || true
-    done < <(list_script_managed_files | awk 'NF && !seen[$0]++ {print $0}')
-}
-
-prove_idempotence() {
-    local -a funcs=("$@")
-    $DRY_RUN && return 0
-    $ROLLBACK_MODE && return 0
-    $SELECTIVE_REMOVE_MODE && return 0
-    $ASSESS_ONLY && return 0
-    $INTERACTIVE_STEP_MODE && return 0
-    $PROVE_IDEMPOTENCE || return 0
-
-    echo
-    info "${C_BOLD}Idempotence proof — planning only for the sections touched in this run${C_RESET}"
-    local before after proof_output
-    before=$(mktemp_tracked)
-    after=$(mktemp_tracked)
-    proof_output=$(mktemp_tracked)
-    capture_managed_state "$before"
-
-    local old_dry="$DRY_RUN" old_auto="$AUTO_MODE" old_verify="$VERIFY_AFTER_HARDENING" old_actions="$DRY_RUN_ACTIONS"
-    local -a old_notes=("${DRY_RUN_NOTES[@]}")
-    DRY_RUN=true
-    AUTO_MODE=true
-    VERIFY_AFTER_HARDENING=false
-    DRY_RUN_ACTIONS=0
-    DRY_RUN_NOTES=()
-
-    : > "$IDEMPOTENCE_LOG"
-    local func
-    for func in "${funcs[@]}"; do
-        declare -f "$func" >/dev/null 2>&1 || continue
-        "$func" >> "$proof_output" 2>&1 || true
-    done
-    cat "$proof_output" >> "$IDEMPOTENCE_LOG"
-    capture_managed_state "$after"
-
-    DRY_RUN="$old_dry"
-    AUTO_MODE="$old_auto"
-    VERIFY_AFTER_HARDENING="$old_verify"
-    local proof_actions="$DRY_RUN_ACTIONS"
-    local -a proof_notes=("${DRY_RUN_NOTES[@]}")
-    DRY_RUN_ACTIONS="$old_actions"
-    DRY_RUN_NOTES=("${old_notes[@]}")
-
-    if cmp -s "$before" "$after" && (( proof_actions == 0 )); then
-        success "Idempotence proof PASSED — a second scripted pass would not change managed configuration."
-    else
-        warn "Idempotence proof found pending actions: $proof_actions"
-        local note
-        for note in "${proof_notes[@]:0:10}"; do
-            echo "  - $note"
+# Re-assess the complete list of attempted sections instead of executing a
+# second, differently configured (--auto) pass through mutable functions.
+verify_section_coverage() {
+    $PROVE_IDEMPOTENCE && ! $DRY_RUN || return 0
+    local func check pending
+    local -a unresolved=()
+    {
+        for func in "$@"; do
+            pending=0
+            for check in $(get_section_related_checks "$func"); do
+                if ! check_read_only "$check" && section_check_is_red "$check"; then
+                    pending=1
+                    unresolved+=("$(lookup_check_stable_id "$check")")
+                fi
+            done
+            printf '%s pending=%s\n' "$func" "$pending"
         done
-        info "Details: $IDEMPOTENCE_LOG"
-    fi
+    } > "$IDEMPOTENCE_LOG" || return 1
+    info "$(ui 'Erneut geprüfte Abschnitte' 'Reassessed sections') $# · $(ui 'Offene Befunde' 'Pending checks') ${#unresolved[@]} ${unresolved[*]}"
 }
 
 # ============================================================================
@@ -1351,10 +1036,200 @@ prove_idempotence() {
 # Actions: BACKUP_CREATED, FILE_ADDED, FILE_REMOVED, PKG_INSTALLED,
 #          SERVICE_ENABLED, SERVICE_STARTED, ROOT_LOCKED, PAM_FAILLOCK_ENABLED
 # ============================================================================
-txlog() {
+# Each run has a private, root-owned journal. The historical text log is
+# informational only and is never parsed to decide what may be overwritten.
+TX_ACTIVE=false
+TX_DIR=""
+TX_OWNER=""
+TX_LOCK=""
+tx_root() { printf '%s\n' /var/lib/security-script-transactions; }
+
+tx_secure_dir() {
+    [[ -d "$1" && ! -L "$1" && "$(stat -c '%u:%a' -- "$1")" == "$EUID:700" ]]
+}
+
+tx_lock() {
+    local root
+    root=$(tx_root) || return 1
+    if [[ ! -e "$root" && "$1" == begin ]]; then
+        mkdir -m 700 -- "$root" || return 1
+    fi
+    tx_secure_dir "$root" || { error "$(ui 'Kein vertrauenswürdiges Transaktionsverzeichnis.' 'No trusted transaction directory.')"; return 1; }
+    exec {TX_LOCK}<"$root" || return 1
+    if ! flock -n "$TX_LOCK"; then
+        error "$(ui 'Eine andere Transaktion läuft.' 'Another transaction is running.')"
+        exec {TX_LOCK}<&-
+        return 1
+    fi
+}
+
+tx_unlock() {
+    if [[ -n "${TX_LOCK:-}" ]]; then
+        flock -u "$TX_LOCK" || true
+        exec {TX_LOCK}<&-
+        TX_LOCK=""
+    fi
+}
+
+begin_transaction() {
     $DRY_RUN && return 0
+    ! $TX_ACTIVE && tx_lock begin || return 1
+    TX_OWNER=$BASHPID
+    TX_DIR=$(mktemp -d "$(tx_root)/run-$(date -u +%Y%m%dT%H%M%S%N)-XXXXXXXX") || { tx_unlock; return 1; }
+    : > "$TX_DIR/events" && : > "$TX_DIR/before" || { tx_unlock; return 1; }
+    TX_ACTIVE=true
+    info "$(ui 'Transaktion' 'Transaction') ${TX_DIR##*/}"
+    txlog SCRIPT_START "v=$SCRIPT_VERSION"
+}
+
+# Paths with symlinks or writable parent directories must not be used by a
+# privileged restore. A caller managing user files must do so as that user.
+tx_safe_path() {
+    local path="$1" dir owner mode
+    [[ "$path" == /* && "$path" != *[$'\n\t\r']* && ! -L "$path" ]] || return 1
+    [[ "$path" == "$(realpath -m -- "$path")" ]] || return 1
+    [[ ! -e "$path" || ( -f "$path" && "$(stat -c %h -- "$path")" == 1 ) ]] || return 1
+    dir="${path%/*}"
+    while [[ -n "$dir" ]]; do
+        if [[ -d "$dir" ]]; then
+            read -r owner mode < <(stat -c '%u %a' -- "$dir") || return 1
+            [[ "$owner" == "$EUID" || "$owner" == 0 ]] || return 1
+            if (( 8#$mode & 8#022 )); then
+                [[ "$dir" == /tmp && "$path" == "$PRIVATE_TMP/"* && -k "$dir" ]] || return 1
+            fi
+        fi
+        dir="${dir%/*}"
+    done
+}
+
+tx_fingerprint() {
+    local digest meta
+    [[ ! -L "$1" ]] || return 1
+    [[ -e "$1" ]] || { echo absent; return 0; }
+    [[ -f "$1" ]] || return 1
+    digest=$(sha256sum < "$1") && meta=$(stat -c '%u:%g:%a' -- "$1") || return 1
+    printf '%s:%s\n' "${digest%% *}" "$meta"
+}
+
+tx_service_state() {
+    local unit="$1" out load active enabled
+    out=$(systemctl show "$unit" -p LoadState -p ActiveState -p UnitFileState 2>/dev/null) || [[ "$out" == *LoadState=not-found* ]] || return 1
+    load=$(sed -n 's/^LoadState=//p' <<< "$out")
+    active=$(sed -n 's/^ActiveState=//p' <<< "$out")
+    enabled=$(sed -n 's/^UnitFileState=//p' <<< "$out")
+    if [[ "$load" == not-found ]]; then echo "inactive:disabled"; return 0; fi
+    [[ "$load" == loaded || "$load" == masked ]] || return 1
+    [[ "$active" == active || "$active" == inactive || "$active" == failed ]] || return 1
+    [[ "$enabled" =~ ^[a-z-]+$ ]] || return 1
+    printf '%s:%s\n' "$active" "$enabled"
+}
+
+tx_state() {
+    local kind="$1" key="$2" status
+    case "$kind" in
+        file) tx_safe_path "$key" && tx_fingerprint "$key" ;;
+        service) tx_service_state "$key" ;;
+        sysctl) sysctl -n "$key" 2>/dev/null | tr '\t' ' ' ;;
+        ufw)
+            status=$(LC_ALL=C ufw status 2>/dev/null) || return 1
+            case "${status%%$'\n'*}" in
+                'Status: active') echo active ;;
+                'Status: inactive') echo inactive ;;
+                *) return 1 ;;
+            esac ;;
+        package) if is_package_installed "$key"; then echo installed; else echo absent; fi ;;
+        manual) echo review ;;
+        *) return 1 ;;
+    esac
+}
+
+tx_component() {
+    case "${func:-}" in
+        configure_ssh_hardening) echo ssh ;;
+        configure_google_2fa) echo ssh_google_2fa ;;
+        configure_pam_hardening) echo pam ;;
+        configure_login_banners) echo banners ;;
+        configure_module_blacklist) echo modules ;;
+        configure_sudoers_tty) echo sudoers ;;
+        configure_suid_sgid_inventory) echo suid_sgid ;;
+        configure_filesystem_hardening) echo fstab ;;
+        configure_*) echo "${func#configure_}" ;;
+        *) echo other ;;
+    esac
+}
+
+tx_record() {
+    local kind="$1" key="$2" before="${3:-}" component id
+    $DRY_RUN && return 0
+    $TX_ACTIVE || return 1
+    [[ -n "$key" && "$key" != *[$'\n\t\r']* ]] || return 1
+    component=$(tx_component)
+    id=$(printf '%s\t%s' "$kind" "$key" | sha256sum) || return 1
+    id="${id%% *}"
+    if [[ -f "$TX_DIR/$id.pre" ]]; then
+        # A file shared across sections may only be restored as a unit.
+        [[ "$(<"$TX_DIR/$id.pre")" == "$component" ]] || : > "$TX_DIR/$id.shared" || return 1
+        return 0
+    fi
+    if [[ -z "$before" ]]; then before=$(tx_state "$kind" "$key") || return 1; fi
+    [[ -n "$before" && "$before" != *[$'\n\t\r']* ]] || return 1
+    if [[ "$kind" == file && "$before" != absent ]]; then
+        cp -a -- "$key" "$TX_DIR/$id.copy" || return 1
+        [[ "$(tx_fingerprint "$TX_DIR/$id.copy")" == "$before" ]] || return 1
+    fi
+    printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$component" "$kind" "$key" "$before" >> "$TX_DIR/before" &&
+        printf '%s\n' "$component" > "$TX_DIR/$id.pre"
+}
+
+txlog() {
     local action="$1" details="$2"
-    echo "$(date '+%Y-%m-%d %H:%M:%S')|${action}|${details}" >> "$TRANSACTION_LOG"
+    $DRY_RUN && return 0
+    if $TX_ACTIVE; then
+        case "$action" in
+            SYSCTL) tx_record sysctl "${details%%=*}" "${details#*=}" || return 1 ;;
+            UFW_ACTIVATED) tx_record ufw ufw inactive || return 1 ;;
+            PKG_INSTALLED) tx_record package "$details" absent || return 1 ;;
+            MANUAL) tx_record manual "$details" pending || return 1 ;;
+        esac
+        printf '%s\t%s\n' "$action" "$details" >> "$TX_DIR/events" || return 1
+    fi
+    printf '%s|%s|%s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$action" "$details" >> "$TRANSACTION_LOG"
+}
+
+finish_transaction() {
+    $TX_ACTIVE || return 0
+    [[ "$TX_OWNER" == "$BASHPID" ]] || return 1
+    local id component kind key before after failed=0
+    : > "$TX_DIR/pending" || return 1
+    while IFS=$'\t' read -r id component kind key before; do
+        if ! after=$(tx_state "$kind" "$key") || [[ -z "$after" || "$after" == *[$'\n\t\r']* ]]; then
+            error "$(ui 'Zustand unbekannt, manuell prüfen' 'State unknown, review manually') $key"
+            after=unknown
+            failed=1
+        fi
+        [[ "$before" != "$after" ]] || continue
+        [[ ! -e "$TX_DIR/$id.shared" ]] || component=shared
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$component" "$kind" "$key" "$before" "$after" >> "$TX_DIR/pending" || return 1
+    done < "$TX_DIR/before"
+    if [[ -s "$BASELINE_SNAPSHOT" ]]; then
+        cp -- "$BASELINE_SNAPSHOT" "$TX_DIR/assessment.tsv" || failed=1
+    fi
+    mv -- "$TX_DIR/pending" "$TX_DIR/changes" || return 1
+    sha256sum < "$TX_DIR/changes" > "$TX_DIR/digest" || return 1
+    TX_ACTIVE=false
+    tx_unlock
+    return "$failed"
+}
+
+tx_on_exit() {
+    if [[ "${TX_ACTIVE:-false}" == true && "${TX_OWNER:-}" == "$BASHPID" ]]; then
+        finish_transaction || error "$(ui 'Unvollständiges Journal' 'Incomplete journal') $TX_DIR"
+    fi
+}
+
+backup_service() {
+    if $DRY_RUN || ! $TX_ACTIVE; then return 0; fi
+    tx_record service "$1" || { error "$(ui 'Dienststatus nicht gesichert' 'Cannot save service state') $1"; return 1; }
 }
 
 log_change() {
@@ -1367,12 +1242,16 @@ log_change() {
 # ============================================================================
 parse_config_file() {
     local cfg="$1"
-    [[ -f "$cfg" ]] || { warn "Auto mode: no config file found at '$cfg'. Using defaults."; return 0; }
+    if [[ ! -f $cfg || ! -r $cfg || -L $cfg ]]; then error "$(ui 'Konfiguration fehlt oder ist nicht lesbar' 'Missing or unreadable configuration') $cfg"; return 1; fi
+    if (( EUID == 0 )) && { [[ $(stat -c %u "$cfg") != 0 ]] || (( (8#$(stat -c %a "$cfg") & 0022) != 0 )); }; then
+        error "$(ui 'Konfiguration muss Root gehören und vor fremden Änderungen geschützt sein.' 'Configuration must be owned by root and protected against non-root writes.')"
+        return 1
+    fi
 
     while IFS= read -r line || [[ -n "$line" ]]; do
         [[ "$line" =~ ^[[:space:]]*# ]] && continue
         [[ "$line" =~ ^[[:space:]]*$ ]] && continue
-        [[ "$line" != *=* ]] && continue
+        [[ "$line" == *=* ]] || { error "$(ui 'Ungültige Konfigurationszeile' 'Invalid configuration line')"; return 1; }
 
         local key="${line%%=*}"
         local value="${line#*=}"
@@ -1383,181 +1262,175 @@ parse_config_file() {
         value="${value%\'}" ; value="${value#\'}"
 
         case "$key" in
-            AUTO_SSH_PORT|AUTO_ADMIN_EMAIL|AUTO_SKIP_SECTIONS|AUTO_ALLOW_USERS|AUTO_PROFILE|AUTO_PROVE_IDEMPOTENCE|\
-            AUTO_SMTP_HOST|AUTO_SMTP_PORT|AUTO_SMTP_TLS|AUTO_SMTP_USER|AUTO_SMTP_PASS|\
-            AUTO_APPARMOR_ENFORCE|AUTO_SSH_CRYPTO_POLICY|AUTO_LOGIN_UMASK)
+            AUTO_UFW_ENABLE|AUTO_UFW_ALLOW|AUTO_UMASK_UNITS|AUTO_SSH_PORT|AUTO_ADMIN_EMAIL|AUTO_SKIP_SECTIONS|AUTO_PROFILE|AUTO_PROVE_IDEMPOTENCE|\
+            AUTO_APPARMOR_ENFORCE|AUTO_LOGIN_UMASK)
                 printf -v "$key" '%s' "$value" ;;
-            *) warn "Ignoring unsupported config key: $key" ;;
+            *) error "$(ui 'Unbekannter Schlüssel' 'Unknown configuration key') $key"; return 1 ;;
         esac
     done < "$cfg"
     case "${AUTO_PROVE_IDEMPOTENCE:-}" in
         false|0|no|n) PROVE_IDEMPOTENCE=false ;;
         true|1|yes|y) PROVE_IDEMPOTENCE=true ;;
     esac
-    info "Loaded config safely: $cfg"
+    info "$(ui Konfiguration Configuration) $cfg"
 }
 
 # ============================================================================
 # ARGUMENT PARSING
 # ============================================================================
-parse_args() {
-    local config_file=""
-    while [[ $# -gt 0 ]]; do
-        case "$1" in
-            --dry-run)    DRY_RUN=true; shift ;;
-            --auto)       AUTO_MODE=true; shift ;;
-            --assess)     ASSESS_ONLY=true; shift ;;
-            --mode)
-                case "${2:-}" in
-                    assessment) ASSESS_ONLY=true ;;
-                    recommended) INTERACTIVE_RECOMMENDED_MODE=true ;;
-                    automatic) AUTO_MODE=true ;;
-                    rollback) ROLLBACK_MODE=true ;;
-                    *) echo "Unsupported --mode" >&2; exit 1 ;;
-                esac
-                shift 2 ;;
-            --verify)     VERIFY_AFTER_HARDENING=true; shift ;;
-            --rollback)   ROLLBACK_MODE=true; shift ;;
-            --remove)
-                SELECTIVE_REMOVE_MODE=true
-                if [[ $# -ge 2 ]] && [[ ! "$2" =~ ^-- ]]; then
-                    REMOVE_TARGETS_RAW="$2"
-                    shift 2
-                else
-                    REMOVE_TARGETS_RAW="__MENU__"
-                    shift
-                fi ;;
-            --lang)
-                [[ $# -lt 2 ]] && { echo "ERROR: --lang requires 'de' or 'en'" >&2; exit 1; }
-                case "$2" in
-                    de|DE|de_DE*) UI_LANG="de" ;;
-                    en|EN|en_US*|en_GB*) UI_LANG="en" ;;
-                    *) echo "ERROR: Unsupported language '$2' (use: de|en)" >&2; exit 1 ;;
-                esac
-                CLI_LANG_SET=true
-                shift 2 ;;
-            --profile)
-                [[ $# -lt 2 ]] && { echo "ERROR: --profile requires a value" >&2; exit 1; }
-                ACTIVE_PROFILE="$2"
-                PROFILE_SELECTED=true
-                shift 2 ;;
-            --no-idempotence-check)
-                PROVE_IDEMPOTENCE=false
-                shift ;;
-            --config)
-                [[ $# -lt 2 ]] && { echo "ERROR: --config requires a file path" >&2; exit 1; }
-                config_file="$2"; shift 2 ;;
-            --help|-h)
-                cat <<'EOF'
-Usage: sudo bash Linux-server-security_script.sh [OPTIONS]
-
-Interactive startup (when no options given — shows menu):
-  1 = Prüfung (Assessment only — no changes)
-  2 = Empfohlene Härtung (recommended standard measures)
-  3 = Härtung Schritt für Schritt
-  4 = Vollautomatisch (reads security_config.env)
-  5 = Vollständiger Rollback (ohne Rückfragen)
-  6 = Selektives Entfernen einzelner Punkte
-  7 = Expertenmodus (interactive profile selection)
-
-CLI modes:
-  --mode NAME      assessment | recommended | automatic | rollback
-  --assess         Scan only — RED/GREEN matrix, exit 2 if red
-  --auto           Fully automated hardening (reads config file, no prompts)
-  --verify         Re-assess after hardening; exit 2 if any RED remains
-  --rollback       Undo all script changes automatically, no prompts
-  --remove LIST    Remove only selected items (comma-separated)
-  --remove menu    Detect removable components and open the selection menu
-  --dry-run        Simulate all changes and show file diffs where supported
-  --profile NAME   safe|server|strict|container-host|nextcloud-host
-  --no-idempotence-check  Skip the automatic second-pass idempotence proof
-
-Supported --remove targets:
-  banners,auditd,aide,pam,sysctl,journald,sudoers,modules
-
-If --remove is used without a value, the interactive selection menu is opened.
-
-Options:
-  --config FILE    Automation config file (default: ./security_config.env)
-  --lang de|en     UI language for menus/startup prompts
-  --help           Show this help
-
-Examples:
-  sudo ./script.sh --assess
-  sudo ./script.sh --auto --verify
-  sudo ./script.sh --rollback
-  sudo ./script.sh --remove banners
-  sudo ./script.sh --remove auditd,aide,banners
-  sudo ./script.sh --remove menu
-EOF
-                exit 0 ;;
-            *) echo "Unknown option: $1" >&2; exit 1 ;;
+config_valid() {
+    local value
+    validate_profile_name "$ACTIVE_PROFILE" && validate_profile_name "${AUTO_PROFILE:-$ACTIVE_PROFILE}" || return 1
+    [[ -z ${AUTO_SSH_PORT:-} ]] || validate_port "$AUTO_SSH_PORT" || return 1
+    [[ -z ${AUTO_ADMIN_EMAIL:-} ]] || validate_email "$AUTO_ADMIN_EMAIL" || return 1
+    [[ ${AUTO_APPARMOR_ENFORCE:-false} =~ ^(true|false)$ && ${AUTO_UFW_ENABLE:-false} =~ ^(true|false)$ ]] || return 1
+    [[ ${AUTO_PROVE_IDEMPOTENCE:-true} =~ ^(true|false|1|0|yes|no|y|n)$ ]] || return 1
+    [[ $AIDE_INIT_TIMEOUT =~ ^[0-9]{1,6}$ ]] || return 1
+    [[ -z ${AUTO_LOGIN_UMASK:-} ]] || octal_umask_is_restrictive_enough "$AUTO_LOGIN_UMASK" || return 1
+    local -a entries
+    IFS=, read -ra entries <<< "${AUTO_UFW_ALLOW:-}"
+    for value in "${entries[@]}"; do
+        [[ $value =~ ^[1-9][0-9]{0,4}/(tcp|udp)$ ]] && validate_port "${value%/*}" || return 1
+    done
+    IFS=, read -ra AUTO_UMASK_UNITS_LIST <<< "${AUTO_UMASK_UNITS:-}"
+    for value in "${AUTO_UMASK_UNITS_LIST[@]}"; do
+        [[ $value =~ ^[a-zA-Z0-9][a-zA-Z0-9_.@-]*\.service$ ]] || return 1
+    done
+    AUTO_SKIP_SECTIONS=$(normalize_csv_list "${AUTO_SKIP_SECTIONS:-}")
+    IFS=, read -ra entries <<< "$AUTO_SKIP_SECTIONS"
+    for value in "${entries[@]}"; do
+        case $value in
+            ssh_key|upgrades|msmtp|ssh_hardening|2fa|fail2ban|sshguard|ufw|journald|clamav|sysctl|sudoers|login_umask|suid_sgid|auditd|aide|apparmor|fstab|modules|coredumps|pam|banners) ;;
+            *) error "$(ui 'Unbekannter Abschnitt' 'Unknown section') $value"; return 1 ;;
         esac
     done
-    if $ASSESS_ONLY && { $ROLLBACK_MODE || $SELECTIVE_REMOVE_MODE; }; then
-        echo "Assessment cannot be combined with rollback or removal." >&2
-        exit 1
-    fi
-    if $AUTO_MODE; then parse_config_file "${config_file:-$DEFAULT_AUTO_CONFIG}"; fi
 }
+usage() {
+    cat <<'HELP'
+Linux Server Security 3.1.0  |  Debian / Ubuntu
 
-parse_args "$@"
+  sudo bash Linux-server-security_script.sh [OPTIONEN / OPTIONS]
 
-[[ $EUID -ne 0 ]] && { echo "ERROR: Run as root (sudo)." >&2; exit 1; }
-(( BASH_VERSINFO[0] >= 4 )) || { echo "ERROR: Bash 4+ required." >&2; exit 1; }
+  --assess                       Nur prüfen / Assessment only
+  --mode recommended             Empfehlungen mit Vorschau / Guided changes
+  --mode selective               Abschnitte auswählen / Select sections
+  --auto                         Automatik / Unattended mode
+  --config FILE                  Root-owned configuration for --auto or --assess
+  --verify                       Exit 2 for remaining red checks
+  --dry-run                      Vorschau / Preview without persistent changes
+  --rollback                     Letzten Lauf zurücknehmen / Undo last run
+  --remove LIST                  Teilrücknahme / Undo selected components
+  --transaction ID               Choose an earlier run for rollback/removal
+  --profile NAME                 safe|server|strict|container-host|nextcloud-host
+  --details                      Details und Standards / Show mappings
+  --no-idempotence-check         Skip coverage report
+  --lang de|en                   Sprache / Language
+  --help                         Hilfe / Help
+
+  --mode assessment|recommended|selective|automatic|rollback
+  --remove menu|ssh|ssh_google_2fa|ufw|fail2ban|unattended_upgrades|banners|
+           auditd|aide|pam|sysctl|journald|sudoers|modules|login_umask|suid_sgid
+  --auto --rollback / --auto --remove LIST  = no confirmation
+  Exit 0 OK, 1 error, 2 assessment or verification found open issues.
+HELP
+}
+parse_args() {
+    local config_file="" cli_profile="" mode="" no_proof=false
+    while (( $# )); do
+        case $1 in
+            --dry-run) DRY_RUN=true ;;
+            --details) DETAILS=true ;;
+            --auto) AUTO_MODE=true ;;
+            --assess) ASSESS_ONLY=true ;;
+            --verify) VERIFY_AFTER_HARDENING=true ;;
+            --rollback) ROLLBACK_MODE=true ;;
+            --remove)
+                SELECTIVE_REMOVE_MODE=true
+                REMOVE_TARGETS_RAW=menu
+                if [[ -n ${2:-} && $2 != --* ]]; then REMOVE_TARGETS_RAW=$2; shift; fi ;;
+            --lang|--mode|--transaction|--config|--profile)
+                [[ -n ${2:-} && $2 != --* ]] || { error "$1 · $(ui 'Wert fehlt' 'Missing value')"; exit 1; }
+                case $1 in
+                    --lang)
+                        case $2 in de|en) UI_LANG=$2; CLI_LANG_SET=true ;; *) usage; exit 1 ;; esac ;;
+                    --mode)
+                        [[ -z $mode ]] || { usage; exit 1; }
+                        mode=$2
+                        case $mode in
+                            assessment) ASSESS_ONLY=true ;;
+                            automatic) AUTO_MODE=true ;;
+                            recommended) INTERACTIVE_RECOMMENDED_MODE=true ;;
+                            selective) INTERACTIVE_STEP_MODE=true ;;
+                            rollback) ROLLBACK_MODE=true ;;
+                            *) usage; exit 1 ;;
+                        esac ;;
+                    --transaction) ROLLBACK_ID=$2 ;;
+                    --config) config_file=$2 ;;
+                    --profile) cli_profile=$2; PROFILE_SELECTED=true ;;
+                esac
+                shift ;;
+            --no-idempotence-check) no_proof=true ;;
+            --help|-h) usage; exit 0 ;;
+            *) usage; exit 1 ;;
+        esac
+        shift
+    done
+    if { $ASSESS_ONLY && { $ROLLBACK_MODE || $SELECTIVE_REMOVE_MODE || $AUTO_MODE || $INTERACTIVE_RECOMMENDED_MODE || $INTERACTIVE_STEP_MODE; }; } ||
+       { $SELECTIVE_REMOVE_MODE && $ROLLBACK_MODE; } ||
+       { { $INTERACTIVE_RECOMMENDED_MODE || $INTERACTIVE_STEP_MODE; } && { $AUTO_MODE || $ROLLBACK_MODE || $SELECTIVE_REMOVE_MODE; }; } ||
+       { [[ -n $ROLLBACK_ID ]] && ! $ROLLBACK_MODE && ! $SELECTIVE_REMOVE_MODE; } ||
+       { [[ -n $config_file ]] && { { ! $AUTO_MODE && ! $ASSESS_ONLY; } || $ROLLBACK_MODE || $SELECTIVE_REMOVE_MODE; }; }; then
+        error "$(ui 'Unvereinbare Optionen' 'Conflicting options')"; exit 1
+    fi
+    if $AUTO_MODE || $ASSESS_ONLY; then
+        if [[ -n $config_file ]]; then parse_config_file "$config_file" || exit 1
+        elif $AUTO_MODE && ! $ROLLBACK_MODE && ! $SELECTIVE_REMOVE_MODE && [[ -e $DEFAULT_AUTO_CONFIG ]]; then parse_config_file "$DEFAULT_AUTO_CONFIG" || exit 1; fi
+    fi
+    if [[ -n $cli_profile ]]; then ACTIVE_PROFILE=$cli_profile; AUTO_PROFILE=$cli_profile; fi
+    if $no_proof; then PROVE_IDEMPOTENCE=false; fi
+    if (( ORIGINAL_ARGC > 0 )) && ! $AUTO_MODE && ! $ASSESS_ONLY && ! $ROLLBACK_MODE && ! $SELECTIVE_REMOVE_MODE && ! $INTERACTIVE_STEP_MODE; then
+        if $DRY_RUN || $INTERACTIVE_RECOMMENDED_MODE; then INTERACTIVE_RECOMMENDED_MODE=true
+        else ASSESS_ONLY=true; fi
+    fi
+}
 
 # ============================================================================
 # INTERACTIVE STARTUP MENU
 # ============================================================================
 interactive_mode_menu() {
-    (( ORIGINAL_ARGC > 0 )) && return 0
-    while true; do
-        echo
-        echo -e "${C_BOLD}${C_CYAN}$(tr_msg start_mode)${C_RESET}"
-        printf '  1) %s
-' "$(tr_msg menu_1)"
-        printf '  2) %s
-' "$(tr_msg menu_2)"
-        printf '  3) %s
-' "$(tr_msg menu_3)"
-        printf '  4) %s
-' "$(tr_msg menu_4)"
-        printf '  5) %s
-' "$(tr_msg menu_5)"
-        printf '  6) %s
-' "$(tr_msg menu_6)"
-        printf '  7) %s
-' "$(tr_msg menu_7)"
-        printf '  8) %s
-' "$(tr_msg menu_8)"
-        echo
-        local selection="" auto_cfg=""
-        read -rp "$(tr_msg menu_prompt)" selection </dev/tty
-        case "$selection" in
-            1) ASSESS_ONLY=true; AUTO_MODE=false; VERIFY_AFTER_HARDENING=false
-               success "$(tr_msg mode_1_ok)"; break ;;
-            2) ASSESS_ONLY=false; AUTO_MODE=false; VERIFY_AFTER_HARDENING=true
-               INTERACTIVE_RECOMMENDED_MODE=true
-               success "$(tr_msg mode_2_ok)"; break ;;
-            3) ASSESS_ONLY=false; AUTO_MODE=false; VERIFY_AFTER_HARDENING=true
-               INTERACTIVE_STEP_MODE=true
-               success "$(tr_msg mode_3_ok)"; break ;;
-            4) ASSESS_ONLY=false; AUTO_MODE=true; VERIFY_AFTER_HARDENING=true
-               read -rp "$(tr_msg config_file) [$DEFAULT_AUTO_CONFIG]: " auto_cfg </dev/tty
-               auto_cfg=${auto_cfg:-$DEFAULT_AUTO_CONFIG}
-               parse_config_file "$auto_cfg"
-               success "$(tr_msg mode_4_ok)"; break ;;
-            5) ROLLBACK_MODE=true
-               success "$(tr_msg mode_5_ok)"; break ;;
-            6) SELECTIVE_REMOVE_MODE=true
-               REMOVE_TARGETS_RAW="__MENU__"
-               success "$(tr_msg mode_6_ok)"; break ;;
-            7) ASSESS_ONLY=false; AUTO_MODE=false; VERIFY_AFTER_HARDENING=true
-               INTERACTIVE_STEP_MODE=true
-               EXPERT_PROFILE_MODE=true
-               success "$(tr_msg mode_7_ok)"; break ;;
-            8) success "$(tr_msg mode_8_ok)"; view_logs_menu ;;
-            *) warn "$(tr_msg invalid_selection)" ;;
+    (( ORIGINAL_ARGC == 0 )) || return 0
+    local selection
+    while :; do
+        printf '\n  1  %s\n  2  %s\n  3  %s\n  4  %s\n  5  %s\n  0  %s\n\n' \
+            "$(ui 'Server überprüfen' 'Assess server')" \
+            "$(ui 'Empfehlungen ansehen und anwenden' 'Review and apply recommendations')" \
+            "$(ui 'Letzte Änderungen zurücknehmen' 'Undo last changes')" \
+            "$(ui 'Berichte und Protokolle' 'Reports and logs')" \
+            "$(ui 'Experteneinstellungen' 'Expert settings')" "$(ui Beenden Exit)"
+        read_tty -rp "$(ui Auswahl Selection) [1] " selection
+        case ${selection:-1} in
+            0) exit 0 ;;
+            1) ASSESS_ONLY=true; return 0 ;;
+            2) INTERACTIVE_RECOMMENDED_MODE=true; VERIFY_AFTER_HARDENING=true; return 0 ;;
+            3) ROLLBACK_MODE=true; return 0 ;;
+            4) view_logs_menu ;;
+            5)
+                printf '\n  1  %s\n  2  %s\n  3  %s\n  4  %s\n  0  %s\n' \
+                    "$(ui 'Abschnitte auswählen' 'Select sections')" "$(ui 'Profil auswählen' 'Choose profile')" \
+                    "$(ui 'Einzelne Änderungen zurücknehmen' 'Undo selected components')" \
+                    "$(ui 'Automatik mit Konfiguration' 'Run unattended with configuration')" "$(ui Zurück Back)"
+                read_tty -rp "$(ui Auswahl Selection) [0] " selection
+                case $selection in
+                    1) INTERACTIVE_STEP_MODE=true ;;
+                    2) EXPERT_PROFILE_MODE=true ;;
+                    3) SELECTIVE_REMOVE_MODE=true; REMOVE_TARGETS_RAW=menu ;;
+                    4) read_tty -rp "$(ui 'Konfiguration' 'Configuration') [$DEFAULT_AUTO_CONFIG] " selection
+                       parse_config_file "${selection:-$DEFAULT_AUTO_CONFIG}" || exit 1
+                       ask_yes_no "$(ui 'Automatisch anwenden?' 'Apply automatically?')" n || continue
+                       AUTO_MODE=true ;;
+                    *) continue ;;
+                esac
+                VERIFY_AFTER_HARDENING=true; return 0 ;;
         esac
     done
 }
@@ -1568,61 +1441,45 @@ interactive_mode_menu() {
 
 # ============================================================================
 ask_yes_no() {
-    local question="$1" default="${2:-}" answer prompt invalid_msg
-    if $AUTO_MODE; then
-        [[ "$default" == "n" ]] && { debug "AUTO: '$question' → NO"; return 1; }
-        debug "AUTO: '$question' → YES"; return 0
+    local question=$1 default=${2:-n} answer hint
+    if $AUTO_MODE || $DRY_RUN; then [[ $default == y ]]; return; fi
+    if $PLAN_ACCEPTED && [[ $default == y ]]; then
+        case ${func:-} in
+            configure_login_umask|configure_suid_sgid_inventory|configure_sudoers_tty|configure_journald) return 0 ;;
+        esac
     fi
-    if [[ "$UI_LANG" == "de" ]]; then
-        invalid_msg="Bitte 'y' oder 'n' eingeben."
-    else
-        invalid_msg="Please enter 'y' or 'n'."
-    fi
-    while true; do
-        if [[ "$default" == "y" ]]; then
-            prompt="$question [Y/n]: "
-        elif [[ "$default" == "n" ]]; then
-            prompt="$question [y/N]: "
-        else
-            prompt="$question [y/n]: "
-        fi
-        printf '%s' "$prompt" >/dev/tty
-        read -r answer </dev/tty
-        [[ "$default" == "y" && -z "$answer" ]] && answer=y
-        [[ "$default" == "n" && -z "$answer" ]] && answer=n
-        case "$answer" in
-            [Yy]*) return 0 ;;
-            [Nn]*) return 1 ;;
-            *) printf '%s
-' "$invalid_msg" >/dev/tty ;;
+    if [[ $default == y ]]; then hint=$(ui '[J/n]' '[Y/n]'); else hint=$(ui '[j/N]' '[y/N]'); fi
+    while :; do
+        read_tty -rp "$question $hint " answer
+        answer=${answer:-$default}
+        case ${answer,,} in
+            j|ja|y|yes) return 0 ;;
+            n|nein|no) return 1 ;;
+            *) warn "$(ui 'Bitte ja oder nein eingeben.' 'Please answer yes or no.')" >&2 ;;
         esac
     done
 }
 
+check_read_only() {
+    case $(get_exception_mode_for_legacy_check "$1") in disable|assessment-only|warn) return 0 ;; esac
+    return 1
+}
 is_section_skipped() {
-    local section="$1" skip_list="${AUTO_SKIP_SECTIONS:-}" legacy mode reason
+    local section=$1 check any=false
     LAST_SECTION_SKIP_REASON=""
     LAST_SECTION_SKIP_MODE=""
-
-    if [[ -n "$skip_list" ]] && [[ ",$skip_list," == *",$section,"* ]]; then
-        LAST_SECTION_SKIP_REASON="section listed in AUTO_SKIP_SECTIONS"
-        LAST_SECTION_SKIP_MODE="config"
+    if [[ ,${AUTO_SKIP_SECTIONS:-}, == *",$section,"* ]]; then
+        LAST_SECTION_SKIP_MODE=config
         return 0
     fi
-
-    for legacy in $(get_section_related_checks "$section"); do
-        [[ -n "$legacy" ]] || continue
-        mode="$(get_exception_mode_for_legacy_check "$legacy")"
-        case "$mode" in
-            disable|assessment-only)
-                reason="$(get_exception_reason_for_legacy_check "$legacy")"
-                LAST_SECTION_SKIP_REASON="${reason:-exception defined for $(lookup_check_stable_id "$legacy")}"
-                LAST_SECTION_SKIP_MODE="$mode"
-                return 0
-                ;;
-        esac
+    for check in $(get_section_related_checks "$section"); do
+        any=true
+        check_read_only "$check" || return 1
     done
-    return 1
+    $any || return 1
+    LAST_SECTION_SKIP_REASON=$(ui 'Alle Prüfungen ausgenommen' 'All checks excepted')
+    LAST_SECTION_SKIP_MODE=exception
+    return 0
 }
 
 is_package_installed() {
@@ -1630,7 +1487,7 @@ is_package_installed() {
     dpkg-query -W -f='${Status}\n' "$pkg" 2>/dev/null | grep -qx 'install ok installed'
 }
 validate_email()        { [[ "$1" =~ ^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$ ]]; }
-validate_port()         { [[ "$1" =~ ^[0-9]+$ ]] && (( $1 >= 1 && $1 <= 65535 )); }
+validate_port() { [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && (( 10#$1 <= 65535 )); }
 
 run_cmd() {
     local log_description="$1"; shift
@@ -1638,14 +1495,6 @@ run_cmd() {
     debug "Executing: $*"
     if "$@"; then log_change "$log_description"; return 0
     else local exit_code=$?; error "Command failed (exit $exit_code): $*"; return $exit_code; fi
-}
-
-run_shell() {
-    local log_description="$1" shell_cmd="$2"
-    if $DRY_RUN; then dry_run_echo "$shell_cmd"; return 0; fi
-    debug "Shell: $shell_cmd"
-    if bash -c "$shell_cmd"; then log_change "$log_description"; return 0
-    else local exit_code=$?; error "Shell command failed (exit $exit_code): $shell_cmd"; return $exit_code; fi
 }
 
 show_apt_update_failure_hint() {
@@ -1676,220 +1525,264 @@ show_apt_update_failure_hint() {
     fi
 }
 
-repair_apt_state() {
-    info "Attempting APT repair ..."
-    if $DRY_RUN; then
-        dry_run_echo "rm -rf /var/lib/apt/lists/*"
-        dry_run_echo "apt-get clean"
-        dry_run_echo "apt-get update"
-        dry_run_echo "apt-get update --fix-missing"
-        return 0
-    fi
-
-    rm -rf /var/lib/apt/lists/* || true
-    apt-get clean || true
-
-    local apt_log
-    apt_log=$(mktemp_tracked)
-
-    if apt-get update >"$apt_log" 2>&1; then
-        cat "$apt_log" 2>/dev/null || true
-        log_change "APT_REPAIR_UPDATE"
-        SCRIPT_APT_UPDATED=true
-        SCRIPT_APT_FAILED=false
-        success "APT repair succeeded."
-        return 0
-    fi
-
-    cat "$apt_log" >&2
-    show_apt_update_failure_hint "$apt_log"
-    warn "Standard APT repair did not fully succeed. Trying --fix-missing ..."
-
-    : > "$apt_log"
-    if apt-get update --fix-missing >"$apt_log" 2>&1; then
-        cat "$apt_log" 2>/dev/null || true
-        log_change "APT_REPAIR_UPDATE_FIX_MISSING"
-        SCRIPT_APT_UPDATED=true
-        SCRIPT_APT_FAILED=false
-        success "APT repair succeeded with --fix-missing."
-        return 0
-    fi
-
-    cat "$apt_log" >&2
-    show_apt_update_failure_hint "$apt_log"
-    SCRIPT_APT_FAILED=true
-    error "APT repair failed."
-    return 1
-}
-
 ensure_apt_updated() {
     $SCRIPT_APT_UPDATED && return 0
-
-    if $SCRIPT_APT_FAILED; then
-        warn "'apt update' previously failed in this run. Attempting automated repair ..."
-        repair_apt_state || return 1
-        return 0
-    fi
-
-    info "Running 'apt update'..."
-    if $DRY_RUN; then
-        dry_run_echo "apt-get update -qq"
-        return 0
-    fi
-
+    $SCRIPT_APT_FAILED && return 1
+    if $DRY_RUN; then dry_run_echo 'apt-get update'; return 0; fi
     local apt_log
-    apt_log=$(mktemp_tracked)
-    if apt-get update -qq >"$apt_log" 2>&1; then
-        log_change "APT_UPDATE"
+    apt_log=$(mktemp_tracked) || return 1
+    if apt-get -o APT::Update::Error-Mode=any update -qq >"$apt_log" 2>&1; then
+        log_change APT_UPDATE
         SCRIPT_APT_UPDATED=true
-        SCRIPT_APT_FAILED=false
         return 0
     fi
-
-    local rc=$?
     SCRIPT_APT_FAILED=true
     cat "$apt_log" >&2
     show_apt_update_failure_hint "$apt_log"
-    warn "'apt update' failed. Attempting automated repair ..."
-    repair_apt_state || return $rc
-    return 0
+    error "$(ui 'APT-Aktualisierung fehlgeschlagen.' 'APT update failed.')"
+    return 1
 }
-
 ensure_packages_installed() {
-    local missing=()
-    local pkg
+    local missing=() units=() pkg service rc=0
     for pkg in "$@"; do is_package_installed "$pkg" || missing+=("$pkg"); done
-    [[ ${#missing[@]} -eq 0 ]] && { success "Packages already installed: $*"; return 0; }
-    warn "Missing packages: ${missing[*]}"
-    if ask_yes_no "Install missing packages (${missing[*]})?" "y"; then
-        ensure_apt_updated || { warn "Skipping package installation because 'apt update' did not complete successfully."; return 1; }
-        $SCRIPT_APT_FAILED && { warn "Skipping package installation because APT is in failed state for this run."; return 1; }
-        if run_cmd "INSTALLED:${missing[*]}" apt-get install -y "${missing[@]}"; then
-            for pkg in "${missing[@]}"; do txlog "PKG_INSTALLED" "$pkg"; done
-            success "Packages installed: ${missing[*]}"; return 0
-        else error "Package installation failed."; return 1; fi
-    else info "Package installation declined."; return 1; fi
+    [[ ${#missing[@]} -gt 0 ]] || return 0
+    ask_yes_no "$(ui 'Fehlende Pakete installieren?' 'Install missing packages?') ${missing[*]}" "y" || return 1
+    ensure_apt_updated && ! $SCRIPT_APT_FAILED || return 1
+    for pkg in "${missing[@]}"; do
+        case "$pkg" in
+            ufw|fail2ban|auditd|sshguard) units+=("$pkg") ;;
+            clamav|clamav-daemon) units+=(clamav-freshclam clamav-daemon) ;;
+            unattended-upgrades) units+=(unattended-upgrades apt-daily.timer apt-daily-upgrade.timer) ;;
+        esac
+        if $TX_ACTIVE; then tx_record package "$pkg" absent || return 1; fi
+    done
+    for service in "${units[@]}"; do backup_service "$service" || return 1; done
+    run_cmd "INSTALLED:${missing[*]}" apt-get install -y --no-remove "${missing[@]}" || rc=1
+    if ! $DRY_RUN; then
+        for pkg in "${missing[@]}"; do
+            if is_package_installed "$pkg"; then txlog PKG_INSTALLED "$pkg" || rc=1; else rc=1; fi
+        done
+    fi
+    return "$rc"
 }
 
 # ============================================================================
 # BACKUP / RESTORE
 # ============================================================================
 backup_file() {
-    local file="$1" backup_path="${1}${BACKUP_SUFFIX}"
-    [[ ! -f "$file" ]] && return 0
-    [[ -f "$backup_path" ]] && { info "Backup already exists: '$backup_path'"; return 0; }
-    $DRY_RUN && { dry_run_echo "cp -a '$file' '$backup_path'"; return 0; }
-    if cp -a "$file" "$backup_path"; then
-        info "Backup created: '$backup_path'"
-        log_change "BACKUP_CREATED:$file:$backup_path"
-        txlog "BACKUP_CREATED" "$file"
-        return 0
-    else error "Could not create backup of '$file'."; return 1; fi
+    local file="$1"
+    if $DRY_RUN; then return 0; fi
+    if $ROLLBACK_MODE || $SELECTIVE_REMOVE_MODE; then tx_safe_path "$file"; return $?; fi
+    tx_record file "$file" || {
+        error "$(ui 'Keine sichere Sicherung möglich' 'Cannot make a trusted backup') $file"
+        return 1
+    }
+}
+
+tx_restore_file() {
+    local file="$1" id="$2" before="$3" tmp
+    tx_safe_path "$file" || return 1
+    if [[ "$before" == absent ]]; then
+        [[ ! -e "$file" ]] || unlink -- "$file" || return 1
+    else
+        [[ "$(tx_fingerprint "$TX_DIR/$id.copy")" == "$before" ]] || return 1
+        tmp=$(mktemp -- "${file}.restore.XXXXXXXX") || return 1
+        if ! cp -a -- "$TX_DIR/$id.copy" "$tmp" || ! mv -fT -- "$tmp" "$file"; then
+            [[ ! -f "$tmp" ]] || unlink -- "$tmp"
+            return 1
+        fi
+    fi
+    [[ "$(tx_fingerprint "$file")" == "$before" ]]
 }
 
 restore_file() {
-    local file="$1" backup_path="${1}${BACKUP_SUFFIX}"
-    if [[ -f "$backup_path" ]]; then
-        $DRY_RUN && { dry_run_echo "mv '$backup_path' '$file'"; return 0; }
-        mv "$backup_path" "$file" && {
-            success "Restored '$file'."
-            log_change "FILE_RESTORED:$file"
-            return 0
-        } || { error "Failed to restore '$file'."; return 1; }
-    fi
-
-    local was_added=false
-    if ! $DRY_RUN; then
-        [[ -f "$SCRIPT_LOG_FILE" ]] && grep -qF "ADDED_FILE:$file" "$SCRIPT_LOG_FILE" && was_added=true
-        [[ -f "$TRANSACTION_LOG" ]] && grep -qF "|FILE_ADDED|$file" "$TRANSACTION_LOG" && was_added=true
-    fi
-
-    if $was_added && [[ -f "$file" ]]; then
-        rm -f "$file" && {
-            success "Removed '$file' (was added by script)."
-            log_change "REMOVED_ADDED_FILE:$file"
-            rollback_report_reverted "removed script-added file: $file"
-            return 0
-        }
-    fi
-
-    warn "No backup found for '$file'."
-    return 0
+    # Immediate compensation on a failed edit always uses this run's backup.
+    local file="$1" id component kind key before
+    $DRY_RUN && return 0
+    $TX_ACTIVE || return 1
+    while IFS=$'\t' read -r id component kind key before; do
+        if [[ "$kind" == file && "$key" == "$file" ]]; then
+            tx_restore_file "$file" "$id" "$before"
+            return $?
+        fi
+    done < "$TX_DIR/before"
+    return 1
 }
 
 list_backups() {
-    info "${C_BOLD}Backups created by this script:${C_RESET}"
-    local found=false
-    while IFS= read -r -d '' backup; do
-        local original="${backup%"$BACKUP_SUFFIX"}"
-        local backup_date
-        backup_date=$(stat -c '%y' "$backup" 2>/dev/null | cut -d. -f1)
-        echo -e "  ${C_GREEN}→${C_RESET} $original (backed up: $backup_date)"
-        found=true
-    done < <(find /etc /home /root -name "*${BACKUP_SUFFIX}" -print0 2>/dev/null)
-    $found || info "No backups found."
-}
-
-restore_backup_interactive() {
-    info "${C_BOLD}Interactive Backup Restore${C_RESET}"
-    local backups=()
-    while IFS= read -r -d '' backup; do backups+=("$backup"); done \
-        < <(find /etc /home /root -name "*${BACKUP_SUFFIX}" -print0 2>/dev/null)
-    [[ ${#backups[@]} -eq 0 ]] && { info "No backups found."; return 0; }
-    echo "Available backups:"
-    local i
-    for i in "${!backups[@]}"; do
-        local original="${backups[$i]%"$BACKUP_SUFFIX"}"
-        local backup_date
-        backup_date=$(stat -c '%y' "${backups[$i]}" 2>/dev/null | cut -d. -f1)
-        echo "  [$((i+1))] $original (backed up: $backup_date)"
+    local dir root
+    root=$(tx_root)
+    tx_secure_dir "$root" || return 1
+    for dir in "$root"/run-*; do
+        tx_secure_dir "$dir" && [[ -s "$dir/changes" && ! -e "$dir/complete" ]] || continue
+        printf '%s\n' "${dir##*/}"
+        awk -F '\t' '{print "  " $2 "  " $3 "  " $4}' "$dir/changes"
     done
-    echo "  [0] Cancel"
-    local choice=""; read -rp "Select [0]: " choice </dev/tty; choice=${choice:-0}
-    [[ "$choice" == "0" ]] && { info "Cancelled."; return 0; }
-    if [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#backups[@]} )); then
-        local selected="${backups[$((choice-1))]}"
-        local original="${selected%"$BACKUP_SUFFIX"}"
-        ask_yes_no "Restore '$original'?" "y" && restore_file "$original"
-    else warn "Invalid selection."; fi
 }
 
 # ============================================================================
-# SUDO SMOKE TEST
-# Critical safety mechanism: validates sudo works after PAM changes.
-# If sudo breaks, immediately rolls back the last PAM change.
-# ============================================================================
-sudo_smoke_test() {
-    local rollback_file="${1:-}"
-    info "Running sudo smoke test (validating PAM stack)..."
+# A private, independent snapshot outlives this process and its EXIT trap.
+# The transient timer can restore access after a dropped terminal or SIGKILL.
+access_guard_write_helper() {
+    cat <<'GUARD_EOF'
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+cd -- "${0%/*}"
+exec 9>lock
+flock -x 9
+cleanup_guard_state() {
+    cd ..
+    rm -rf -- "${0%/*}"
+    rmdir -- "$PWD" || true
+}
+if [[ -e confirmed || -e restored ]]; then
+    [[ "${1:-}" != rollback ]] || cleanup_guard_state
+    exit 0
+fi
+case "${1:-}" in
+    confirm)
+        [[ $EUID == 0 && ${SUDO_UID:-0} != 0 && ${SUDO_USER:-} == "$(<admin)" && -e ready ]] || exit 1
+        # A new shell on an existing multiplexed connection is insufficient.
+        pid=$PPID
+        while (( pid > 1 )); do
+            statline=$(<"/proc/$pid/stat")
+            read -ra fields <<< "${statline##*) }"
+            process=$(readlink -f "/proc/$pid/exe" || true)
+            case "$process" in
+                /usr/sbin/sshd|/usr/lib/openssh/sshd-session|/usr/libexec/openssh/sshd-session|/usr/libexec/sshd-session)
+                    if (( fields[19] > $(<ready) )); then
+                        touch confirmed
+                        echo OK
+                        exit 0
+                    fi
+                    break ;;
+            esac
+            pid=${fields[1]}
+        done
+        echo 'Fresh SSH login required (ssh -o ControlPath=none).' >&2
+        exit 1 ;;
+    rollback)
+        kind=$(<kind)
+        if [[ "$kind" == ufw ]]; then ufw --force disable; fi
+        while IFS= read -r path; do
+            if [[ -e "snapshot$path" ]]; then
+                tmp=$(mktemp -- "${path}.restore.XXXXXXXX")
+                cp -a -- "snapshot$path" "$tmp"
+                mv -fT -- "$tmp" "$path"
+            else
+                rm -f -- "$path"
+            fi
+        done < files
+        if [[ "$kind" == ssh ]]; then
+            sshd -t
+            systemctl reload-or-restart "$(<service)"
+        fi
+        touch restored
+        logger -t linux-server-security "Restored $kind configuration after unconfirmed access change" || true
+        cleanup_guard_state ;;
+    *) exit 2 ;;
+esac
+GUARD_EOF
+}
 
-    # Test sudo via a harmless command, but force re-authentication check
-    if sudo -n true 2>/dev/null; then
-        success "Sudo smoke test PASSED."
+access_admin_ready() {
+    local admin="${SUDO_USER:-}"
+    ! $AUTO_MODE && [[ "$admin" =~ ^[a-zA-Z_][a-zA-Z0-9._-]*$ && "$admin" != root ]] &&
+        [[ "$(id -u "$admin" 2>/dev/null)" =~ ^[1-9][0-9]*$ ]] && { $DRY_RUN || [[ -t 0 ]]; } && return 0
+    warn "$(ui 'Zugangsänderung übersprungen. Interaktiv als normaler Administrator mit sudo starten.' 'Access change skipped. Run interactively as a non-root administrator using sudo.')"
+    return 1
+}
+
+access_guard_snapshot() {
+    local kind="$1" path
+    shift
+    printf '%s\n' "$kind" > "$ACCESS_GUARD_DIR/kind" || return 1
+    printf '%s\n' "$SUDO_USER" > "$ACCESS_GUARD_DIR/admin" || return 1
+    printf '%s\n' "$SSH_SERVICE" > "$ACCESS_GUARD_DIR/service" || return 1
+    : > "$ACCESS_GUARD_DIR/files" || return 1
+    for path in "$@"; do
+        [[ "$path" == /etc/* && ! -L "$path" && ( ! -e "$path" || -f "$path" ) ]] || return 1
+        backup_file "$path" || return 1
+        if [[ -e "$path" ]]; then
+            mkdir -p "$ACCESS_GUARD_DIR/snapshot${path%/*}" || return 1
+            cp -a -- "$path" "$ACCESS_GUARD_DIR/snapshot$path" || return 1
+        fi
+        printf '%s\n' "$path" >> "$ACCESS_GUARD_DIR/files" || return 1
+    done
+    access_guard_write_helper > "$ACCESS_GUARD_DIR/guard" && chmod 700 "$ACCESS_GUARD_DIR/guard"
+}
+
+access_guard_clear() {
+    systemctl stop "$ACCESS_GUARD_UNIT.timer" >/dev/null 2>&1 || true
+    if [[ -d "$ACCESS_GUARD_DIR" ]]; then
+        rm -rf -- "$ACCESS_GUARD_DIR"
+        rmdir /run/linux-server-security-access 2>/dev/null || true
+    fi
+}
+
+access_guard_start() {
+    local kind="$1"
+    [[ "$kind" == ssh || "$kind" == pam || "$kind" == ufw ]] || return 1
+    ! $DRY_RUN && access_admin_ready || return 1
+    [[ -n "$SSH_SERVICE" ]] || detect_ssh_service
+    if ! command -v systemd-run >/dev/null || ! command -v flock >/dev/null || ! command -v sshd >/dev/null || ! systemctl is-active --quiet "$SSH_SERVICE" || ! sshd -t; then
+        error "$(ui 'Kein sicherer Rückweg verfügbar. SSH, systemd-run und flock prüfen.' 'Automatic recovery unavailable. Check SSH, systemd-run and flock.')"
+        return 1
+    fi
+    mkdir -m 700 /run/linux-server-security-access || return 1
+    ACCESS_GUARD_DIR=$(mktemp -d /run/linux-server-security-access/check.XXXXXXXX) || {
+        rmdir /run/linux-server-security-access
+        return 1
+    }
+    ACCESS_GUARD_UNIT="security-access-${ACCESS_GUARD_DIR##*.}"
+    ACCESS_GUARD_STARTED=$SECONDS
+    if ! access_guard_snapshot "$@" ||
+       ! systemd-run --quiet --collect --unit="$ACCESS_GUARD_UNIT" --on-active=180s --timer-property=AccuracySec=1s \
+            /bin/bash "$ACCESS_GUARD_DIR/guard" rollback ||
+       ! systemctl is-active --quiet "$ACCESS_GUARD_UNIT.timer"; then
+        access_guard_clear
+        error "$(ui 'Rückfalltimer konnte nicht gestartet werden. Keine Zugangsänderung.' 'Could not start recovery timer. No access change made.')"
+        return 1
+    fi
+    info "$(ui 'Rückfalltimer aktiv. Diese Sitzung offen lassen und innerhalb von drei Minuten eine neue SSH-Anmeldung bestätigen.' 'Recovery timer active. Keep this session open and confirm a new SSH login within three minutes.')"
+}
+
+access_guard_rollback() {
+    if [[ ! -d "$ACCESS_GUARD_DIR" ]] || /bin/bash "$ACCESS_GUARD_DIR/guard" rollback; then
+        access_guard_clear
+        warn "$(ui 'Zugangsänderung zurückgenommen.' 'Access change reverted.')"
         return 0
     fi
+    error "$(ui 'Wiederherstellung fehlgeschlagen. Sitzung offen lassen und Sicherung prüfen' 'Recovery failed. Keep the session open and check the backup') $ACCESS_GUARD_DIR"
+    return 1
+}
 
-    # sudo -n fails if password is required (normal). Try with timeout.
-    # The real test: can PAM even process auth at all?
-    # We test pam_authenticate indirectly by running 'su -c true root' from a non-root
-    # but since we ARE root, test if the pam stack parses without error
-    if python3 -c "import pam; p=pam.pam(); print('ok')" 2>/dev/null | grep -q "ok"; then
-        success "PAM module loads correctly."
-        return 0
+access_guard_confirm() {
+    local ticks port
+    port=$(get_ssh_port 2>/dev/null || true)
+    if [[ ! -e "$ACCESS_GUARD_DIR/kind" ]]; then return 1; fi
+    if [[ "$(<"$ACCESS_GUARD_DIR/kind")" == ssh ]] &&
+       ! { sshd -t && systemctl reload "$SSH_SERVICE" && systemctl is-active --quiet "$SSH_SERVICE"; }; then
+        access_guard_rollback
+        return 1
     fi
-
-    # Fallback: check if pam_unix.so is still in the stack
-    if grep -q "pam_unix.so" /etc/pam.d/common-auth 2>/dev/null; then
-        success "PAM stack contains pam_unix.so (basic check passed)."
-        return 0
-    fi
-
-    error "SUDO SMOKE TEST FAILED — PAM stack may be broken!"
-    if [[ -n "$rollback_file" ]] && [[ -f "${rollback_file}${BACKUP_SUFFIX}" ]]; then
-        error "Auto-rolling back PAM change: $rollback_file"
-        restore_file "$rollback_file"
-        warn "PAM restored from backup. Please verify sudo manually."
-    fi
+    ticks=$(getconf CLK_TCK) && awk -v hz="$ticks" '{printf "%.0f\n", $1 * hz}' /proc/uptime > "$ACCESS_GUARD_DIR/ready" || {
+        access_guard_rollback
+        return 1
+    }
+    warn "$(ui 'Jetzt in einem zweiten Terminal frisch anmelden und dort den sudo-Befehl ausführen.' 'Log in from a second terminal now and run the sudo command there.')"
+    printf '  ssh -o ControlPath=none%s %s@SERVER\n  sudo -k /bin/bash %s/guard confirm\n' "${port:+ -p $port}" "$SUDO_USER" "$ACCESS_GUARD_DIR"
+    while (( SECONDS - ACCESS_GUARD_STARTED < 178 )) && [[ -d "$ACCESS_GUARD_DIR" ]]; do
+        if [[ -e "$ACCESS_GUARD_DIR/confirmed" ]]; then
+            access_guard_clear
+            success "$(ui 'Neue SSH-Anmeldung mit sudo bestätigt.' 'New SSH login and sudo confirmed.')"
+            return 0
+        fi
+        sleep 1
+    done
+    access_guard_rollback
     return 1
 }
 
@@ -1963,6 +1856,7 @@ record_check() {
         [[ "$existing" == "$id" ]] && found=true && break
     done
     $found || ASSESS_ORDER+=("$id")
+    return 0
 }
 
 normalize_matrix_status() {
@@ -1973,40 +1867,6 @@ normalize_matrix_status() {
     esac
 }
 
-assess_ssh_admin_key() {
-    local current_user="${SUDO_USER:-$(whoami)}"
-    local user_home existing_pub_count authorized_count total_count
-    local ssh_pass_effective password_disabled
-
-    user_home=$(eval echo "~$current_user")
-    existing_pub_count=0
-    authorized_count=0
-    total_count=0
-    password_disabled=false
-
-    if [[ -d "$user_home/.ssh" ]]; then
-        existing_pub_count=$(find "$user_home/.ssh" -maxdepth 1 -type f -name "*.pub"             -exec grep -Eil '^[[:space:]]*ssh-ed25519[[:space:]]+' {} + 2>/dev/null | wc -l)
-
-        if [[ -f "$user_home/.ssh/authorized_keys" ]]; then
-            authorized_count=$(grep -Eic '^[[:space:]]*ssh-ed25519[[:space:]]+'                 "$user_home/.ssh/authorized_keys" 2>/dev/null || true)
-        fi
-    fi
-
-    total_count=$(( existing_pub_count + authorized_count ))
-
-    ssh_pass_effective="$(get_effective_sshd_config "PasswordAuthentication" | tr '[:upper:]' '[:lower:]')"
-    [[ "$ssh_pass_effective" == "no" ]] && password_disabled=true
-
-    if (( total_count > 0 )); then
-        record_check "SSH_KEY_GEN" "PASS"             "Found ${total_count} Ed25519 key reference(s) for admin user '${current_user}' (pub=${existing_pub_count}, authorized_keys=${authorized_count})"
-    else
-        if $password_disabled; then
-            record_check "SSH_KEY_GEN" "FAIL"                 "No Ed25519 key found for admin user '${current_user}' in ${user_home}/.ssh while PasswordAuthentication=no"
-        else
-            record_check "SSH_KEY_GEN" "FAIL"                 "No Ed25519 key found for admin user '${current_user}' in ${user_home}/.ssh"
-        fi
-    fi
-}
 
 count_red_checks() {
     local red=0 id entry raw
@@ -2019,14 +1879,24 @@ count_red_checks() {
 }
 
 sudoers_has_tty_tickets() {
+    local file
+    local -a files=(/etc/sudoers)
+    for file in /etc/sudoers.d/*; do
+        [[ -f $file && ${file##*/} != *.* && $file != *~ ]] && files+=("$file")
+    done
+    visudo -c >/dev/null 2>&1 || return 1
     awk '
-        /^[[:space:]]*#/ { next }
         /^[[:space:]]*Defaults([[:space:]]|$)/ {
-            if ($0 ~ /!tty_tickets/) next
-            if ($0 ~ /(^|[,[:space:]])tty_tickets([,[:space:]]|$)/) { found=1; exit }
+            sub(/#.*/, "")
+            gsub(/[[:space:]]*=[[:space:]]*/, "=")
+            n=split($0,a,/[,[:space:]]+/)
+            for(i=1;i<=n;i++) {
+                if(a[i]=="tty_tickets" || a[i]=="timestamp_type=tty") found=1
+                else if(a[i]=="!tty_tickets" || a[i]~/^timestamp_type=/) conflict=1
+            }
         }
-        END { exit(found ? 0 : 1) }
-    ' /etc/sudoers /etc/sudoers.d/* 2>/dev/null
+        END { exit !(found && !conflict) }
+    ' "${files[@]}" 2>/dev/null
 }
 
 format_sysctl_findings() {
@@ -2035,48 +1905,40 @@ format_sysctl_findings() {
     printf '%s' "${findings[*]}"
 }
 
+write_umask_hook() {
+    local value=$1
+    printf '%s\n' "# managed-mask=$value" "umask \"\$(printf '%03o' \$((0\$(umask) | 0$value)))\""
+}
 interactive_umask_shell_hook_present() {
-    grep -qE '^[[:space:]]*umask[[:space:]]+0?(27|77)([[:space:]]|$)' "$PROFILE_UMASK_FILE" /etc/profile /etc/bash.bashrc 2>/dev/null
+    local value
+    value=$(awk '/^# managed-mask=/{v=substr($0,16)} $1=="umask" && $2~/^[0-7]+$/{v=$2} END {print v}' "$PROFILE_UMASK_FILE" 2>/dev/null)
+    octal_umask_is_restrictive_enough "$value" || return 1
+    cmp -s "$PROFILE_UMASK_FILE" <(write_umask_hook "$value")
 }
 
-get_systemd_default_umask_from_file() {
-    local file="$1"
-    [[ -f "$file" ]] || return 1
-    awk -F'=' '
-        /^[[:space:]]*#/ { next }
-        /^[[:space:]]*DefaultUMask[[:space:]]*=/ {
-            gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2)
-            value=$2
-        }
-        END { if (value != "") print value; else exit 1 }
-    ' "$file" 2>/dev/null
-}
-
-normalize_csv_values() {
-    local raw="$1"
-    awk -v input="$raw" 'BEGIN {
-        n=split(input, a, ",")
-        for (i=1; i<=n; i++) {
-            gsub(/^[[:space:]]+|[[:space:]]+$/, "", a[i])
-            if (a[i] == "") continue
-            if (out != "") out = out ","
-            out = out a[i]
-        }
-        print out
-    }'
-}
-
-ssh_effective_policy_matches_mode() {
-    local mode="$1" line key expected actual
-    while IFS= read -r line; do
-        [[ -n "$line" ]] || continue
-        key="${line%% *}"
-        expected="${line#* }"
-        actual=$(get_effective_sshd_config "$key" 2>/dev/null || true)
-        [[ -n "$actual" ]] || return 1
-        [[ "$(normalize_csv_values "$actual")" == "$(normalize_csv_values "$expected")" ]] || return 1
-    done < <(get_ssh_crypto_policy_values "$mode")
-    return 0
+assess_umask() {
+    local login unit current
+    local -a missing=()
+    login=$(awk '$1=="UMASK" {v=$2} END {print v}' "$LOGIN_DEFS_FILE" 2>/dev/null)
+    octal_umask_is_restrictive_enough "$login" || missing+=(login.defs)
+    interactive_umask_shell_hook_present || missing+=(profile.d)
+    if (( ${#missing[@]} )); then
+        record_check LOGIN_UMASK FAIL "$(ui 'Login-Vorgabe fehlt' 'Missing login policy') ${missing[*]}"
+    else
+        record_check LOGIN_UMASK PASS "login.defs $login · profile.d"
+    fi
+    missing=()
+    for unit in "${AUTO_UMASK_UNITS_LIST[@]}"; do
+        current=$(systemctl show -p UMask --value "$unit" 2>/dev/null) || current=""
+        octal_umask_is_restrictive_enough "$current" || missing+=("$unit=${current:-?}")
+    done
+    if (( ! ${#AUTO_UMASK_UNITS_LIST[@]} )); then
+        record_check SERVICE_UMASK NA "$(ui 'Keine Dienste ausgewählt' 'No units selected')"
+    elif (( ${#missing[@]} )); then
+        record_check SERVICE_UMASK FAIL "${missing[*]}"
+    else
+        record_check SERVICE_UMASK PASS "$(ui 'Konfiguration geprüft, wirksam ab Dienststart' 'Configured, effective on service start') · ${AUTO_UMASK_UNITS_LIST[*]}"
+    fi
 }
 
 apparmor_numeric_count() {
@@ -2095,92 +1957,180 @@ detect_ssh_service() {
     else SSH_SERVICE="ssh"; warn "Cannot detect SSH service, assuming 'ssh'."; fi
 }
 
-get_effective_sshd_config() {
-    local parameter="$1" result=""
-    command -v sshd >/dev/null 2>&1 && \
-        result=$(sshd -T -C user=root -C host=localhost -C addr=127.0.0.1 2>/dev/null | \
-            grep -i "^${parameter}[[:space:]]" | head -n 1 | awk '{print $2}' || true)
-    [[ -z "$result" ]] && \
-        result=$(grep -ihRE "^[[:space:]]*${parameter}[[:space:]]+" \
-            /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null | \
-            tail -n 1 | awk '{print $2}' || true)
-    echo "$result"
+sshd_effective_dump() {
+    local user="${1:-${SUDO_USER:-root}}" addr host laddr lport client_port
+    local -a spec=()
+    [[ "$user" =~ ^[a-zA-Z_][a-zA-Z0-9._-]*$ ]] || return 1
+    read -r addr client_port laddr lport <<< "${SSH_CONNECTION:-}"
+    if [[ -n "$addr" && -n "$laddr" ]] && validate_port "$client_port" && validate_port "$lport"; then
+        spec=(-C "laddr=$laddr" -C "lport=$lport")
+    else
+        addr=127.0.0.1
+    fi
+    host="$addr"
+    sshd -T -C "user=$user" -C "addr=$addr" -C "host=$host" "${spec[@]}" 2>/dev/null
 }
 
-
-ssh_google_2fa_assessment() {
-    local pam_file="/etc/pam.d/sshd"
-    local usepam kbdinteractive challenge authmethods
-    local has_gauth_pam=false has_gauth_pkg=false has_user_secret=false
-
-    [[ -f "$pam_file" ]] && grep -Eq '^[[:space:]]*auth[[:space:]].*pam_google_authenticator\.so\b' "$pam_file" && has_gauth_pam=true
-    is_package_installed libpam-google-authenticator && has_gauth_pkg=true
-    find /root /home -maxdepth 2 -name .google_authenticator -type f 2>/dev/null | grep -q . && has_user_secret=true
-
-    usepam=$(get_effective_sshd_config "UsePAM")
-    kbdinteractive=$(get_effective_sshd_config "KbdInteractiveAuthentication")
-    challenge=$(get_effective_sshd_config "ChallengeResponseAuthentication")
-    authmethods=$(get_effective_sshd_config "AuthenticationMethods")
-
-    if $has_gauth_pam && [[ "${usepam,,}" == "yes" ]]        && ([[ "${kbdinteractive,,}" == "yes" ]] || [[ "${challenge,,}" == "yes" ]])        && [[ "$authmethods" == *keyboard-interactive* ]]; then
-        record_check "SSH_GOOGLE_2FA" "PASS" "Google 2FA active for SSH (PAM + keyboard-interactive)"
-    elif $has_gauth_pam || $has_gauth_pkg || $has_user_secret; then
-        local detail=""
-        $has_gauth_pam && detail+="pam_google_authenticator configured; "
-        $has_gauth_pkg && detail+="package installed; "
-        $has_user_secret && detail+="user secret present; "
-        [[ "$authmethods" == *keyboard-interactive* ]] || detail+="AuthenticationMethods does not require keyboard-interactive; "
-        ([[ "${kbdinteractive,,}" == "yes" ]] || [[ "${challenge,,}" == "yes" ]]) || detail+="keyboard-interactive/challenge-response disabled; "
-        detail=${detail%%; }
-        record_check "SSH_GOOGLE_2FA" "WARN" "Google 2FA not fully active for SSH (${detail})"
+get_effective_sshd_config() {
+    local parameter="${1,,}" user="${2:-${SUDO_USER:-root}}" output
+    [[ "$parameter" != challengeresponseauthentication ]] || parameter=kbdinteractiveauthentication
+    if [[ -n "${ssh_assessment_dump:-}" && "$user" == "${SUDO_USER:-root}" ]]; then
+        output="$ssh_assessment_dump"
     else
-        record_check "SSH_GOOGLE_2FA" "FAIL" "Google 2FA not enabled for SSH"
+        output=$(sshd_effective_dump "$user") || return 1
+    fi
+    awk -v key="$parameter" '
+        tolower($1)==key { sub(/^[^[:space:]]+[[:space:]]+/, ""); print; found=1; exit }
+        END { if (!found) exit 1 }
+    ' <<< "$output"
+}
+
+ssh_admin_key_present() {
+    local admin="${SUDO_USER:-root}" home path uid owner mode locations
+    home=$(resolve_user_home_dir "$admin") || return 1
+    [[ "$home" == /* && "$(get_effective_sshd_config PubkeyAuthentication)" == yes ]] || return 1
+    locations=$(get_effective_sshd_config AuthorizedKeysFile) || return 1
+    [[ " $locations " == *' .ssh/authorized_keys '* ||
+       " $locations " == *" $home/.ssh/authorized_keys "* ||
+       " $locations " == *' %h/.ssh/authorized_keys '* ]] || return 1
+    uid=$(id -u "$admin") || return 1
+    [[ -f "$home/.ssh/authorized_keys" ]] || return 1
+    for path in "$home" "$home/.ssh" "$home/.ssh/authorized_keys"; do
+        [[ ! -L "$path" ]] || return 1
+        read -r owner mode < <(stat -c '%u %a' -- "$path") || return 1
+        [[ "$owner" == "$uid" || "$owner" == 0 ]] && (( (8#$mode & 022) == 0 )) || return 1
+    done
+    # Public key files in ~/.ssh alone prove nothing about inbound access.
+    # Parse as the owner, never as root on behalf of an unprivileged user.
+    if [[ "$uid" == "$EUID" ]]; then
+        ssh-keygen -l -f "$home/.ssh/authorized_keys" >/dev/null 2>&1
+    else
+        runuser -u "$admin" -- ssh-keygen -l -f "$home/.ssh/authorized_keys" >/dev/null 2>&1
     fi
 }
+
+assess_ssh_admin_key() {
+    local admin="${SUDO_USER:-root}"
+    if ssh_admin_key_present; then
+        record_check SSH_KEY_GEN PASS "$(ui 'Autorisierter Schlüssel gefunden. Anmeldung separat testen' 'Authorized key found. Test login separately') ($admin)"
+    elif [[ "$(get_effective_sshd_config PubkeyAuthentication)" == no ]]; then
+        record_check SSH_KEY_GEN FAIL "PubkeyAuthentication=no ($admin)"
+    elif [[ -n "$(get_effective_sshd_config AuthorizedKeysCommand)" && "$(get_effective_sshd_config AuthorizedKeysCommand)" != none ]] ||
+         [[ -n "$(get_effective_sshd_config TrustedUserCAKeys)" && "$(get_effective_sshd_config TrustedUserCAKeys)" != none ]]; then
+        record_check SSH_KEY_GEN WARN "$(ui 'Extern verwaltete Schlüssel oder Zertifikate manuell prüfen' 'Verify externally managed keys or certificates manually') ($admin)"
+    else
+        record_check SSH_KEY_GEN FAIL "$(ui 'Kein überprüfbarer autorisierter Schlüssel. Pfad, Eigentümer und Rechte prüfen' 'No verifiable authorized key. Check path, ownership and permissions') ($admin)"
+    fi
+}
+
+ssh_requires_key() {
+    local methods="$1" chain
+    [[ -n "$methods" ]] || return 1
+    for chain in $methods; do
+        [[ ",$chain," == *,publickey,* ]] || return 1
+    done
+}
+
+ssh_requires_key_and_pam() {
+    local methods="$1" chain
+    ssh_requires_key "$methods" || return 1
+    for chain in $methods; do
+        [[ ",$chain," == *,keyboard-interactive,* || ",$chain," == *,keyboard-interactive:pam,* ]] || return 1
+    done
+}
+
+ssh_google_2fa_assessment() {
+    local admin="${SUDO_USER:-root}" home methods line
+    home=$(resolve_user_home_dir "$admin")
+    methods=$(get_effective_sshd_config AuthenticationMethods)
+    line=$(awk '/^[[:space:]]*auth[[:space:]]+required[[:space:]]+pam_google_authenticator[.]so([[:space:]]|$)/ { print; exit }' /etc/pam.d/sshd 2>/dev/null)
+    if [[ -n "$line" && "$line" != *nullok* && -n "$home" &&
+          -f "$home/.google_authenticator" && ! -L "$home/.google_authenticator" &&
+          -s "$home/.google_authenticator" &&
+          "$(stat -c '%u:%a' "$home/.google_authenticator")" == "$(id -u "$admin"):600" &&
+          "$(get_effective_sshd_config UsePAM)" == yes &&
+          "$(get_effective_sshd_config KbdInteractiveAuthentication)" == yes ]] &&
+       is_package_installed libpam-google-authenticator && ssh_requires_key_and_pam "$methods" &&
+       grep -Fxq "auth [success=ignore auth_err=1 default=die] pam_succeed_if.so quiet user = $admin" /etc/pam.d/sshd; then
+        record_check SSH_GOOGLE_2FA PASS "$(ui 'Schlüssel und Google Authenticator konfiguriert für' 'Key and Google Authenticator configured for') $admin"
+    elif [[ -n "$line" || "$methods" == *keyboard-interactive* ]] || ssh_detect_pam_2fa_modules >/dev/null; then
+        record_check SSH_GOOGLE_2FA WARN "$(ui 'MFA oder PAM vorhanden. OTP-Pflicht für dieses Konto manuell prüfen' 'MFA or PAM present. Verify OTP enforcement for this account manually') ($admin)"
+    else
+        record_check SSH_GOOGLE_2FA WARN "$(ui 'Optionale Google-2FA nicht nachgewiesen' 'Optional Google 2FA not verified') ($admin)"
+    fi
+}
+
+ssh_password_paths_safe() {
+    local password="$1" keyboard="$2" methods="$3"
+    [[ "$password" == no ]] && { [[ "$keyboard" == no ]] || ssh_requires_key "$methods"; }
+}
+
+assess_ssh_access() {
+    local ssh_assessment_dump root password keyboard methods key parameter value threshold
+    ssh_assessment_dump=$(sshd_effective_dump) || {
+        for key in SSH_ROOT_LOGIN SSH_PASSWORD_AUTH SSH_X11 SSH_AGENT_FWD SSH_TCP_FWD SSH_GRACE_TIME SSH_MAX_AUTH SSH_CRYPTO_POLICY SSH_GOOGLE_2FA SSH_KEY_GEN; do
+            record_check "$key" WARN "$(ui 'SSH-Konfiguration nicht ermittelbar. sshd -T prüfen.' 'Effective SSH settings unknown. Check sshd -T.')"
+        done
+        return 0
+    }
+    root=$(get_effective_sshd_config PermitRootLogin root)
+    password=$(get_effective_sshd_config PasswordAuthentication)
+    keyboard=$(get_effective_sshd_config KbdInteractiveAuthentication)
+    methods=$(get_effective_sshd_config AuthenticationMethods)
+    if [[ "$root" =~ ^(no|prohibit-password|without-password|forced-commands-only)$ ]]; then
+        record_check SSH_ROOT_LOGIN PASS "PermitRootLogin=$root"
+    else
+        record_check SSH_ROOT_LOGIN FAIL "PermitRootLogin=${root:-?}"
+    fi
+    local status=FAIL
+    ssh_password_paths_safe "$password" "$keyboard" "$methods" && status=PASS
+    record_check SSH_PASSWORD_AUTH "$status" "${SUDO_USER:-root}${SSH_CONNECTION:+ ($SSH_CONNECTION)} PasswordAuthentication=${password:-?}, KbdInteractiveAuthentication=${keyboard:-?}, AuthenticationMethods=${methods:-?}"
+    while read -r key parameter threshold; do
+        value=$(get_effective_sshd_config "$parameter")
+        status=FAIL
+        if [[ "$threshold" == no && "$value" == no ]] ||
+           [[ "$threshold" != no && "$value" =~ ^[1-9][0-9]*$ && "$value" -le "$threshold" ]]; then
+            status=PASS
+        fi
+        record_check "$key" "$status" "$parameter=${value:-?}"
+    done <<'CHECKS'
+SSH_X11 X11Forwarding no
+SSH_AGENT_FWD AllowAgentForwarding no
+SSH_TCP_FWD AllowTcpForwarding no
+SSH_GRACE_TIME LoginGraceTime 30
+SSH_MAX_AUTH MaxAuthTries 3
+CHECKS
+    local ciphers macs kex weak
+    ciphers=$(get_effective_sshd_config Ciphers)
+    macs=$(get_effective_sshd_config MACs)
+    kex=$(get_effective_sshd_config KexAlgorithms)
+    weak=$(ssh_values_matching_regex "$ciphers,$macs,$kex" '(^arcfour|[-]cbc$|^hmac-(md5|sha1|ripemd160)|^umac-64|^diffie-hellman-group1-|^diffie-hellman-.*-sha1$)')
+    if [[ -z "$ciphers" || -z "$macs" || -z "$kex" ]]; then
+        record_check SSH_CRYPTO_POLICY WARN "$(ui 'SSH-Algorithmen nicht prüfbar' 'SSH algorithms unknown')"
+    elif [[ -n "$weak" ]]; then
+        record_check SSH_CRYPTO_POLICY FAIL "$(ui 'Veraltete SSH-Algorithmen' 'Legacy SSH algorithms') $weak"
+    else
+        record_check SSH_CRYPTO_POLICY PASS "$(ui 'Keine der geprüften Altverfahren aktiv' 'None of the tested legacy algorithms enabled')"
+    fi
+    ssh_google_2fa_assessment
+    assess_ssh_admin_key
+}
+
 get_ssh_port() {
     local port
     if [[ -n "${SSH_CONNECTION:-}" ]]; then
         port="${SSH_CONNECTION##* }"
     else
-        port=$(get_effective_sshd_config "port")
+        port=$(get_effective_sshd_config port) || return 1
     fi
-    validate_port "$port" || return 1
+    [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && validate_port "$port" || return 1
+    # A configured hint must agree with the live session / daemon.
+    [[ -z "${AUTO_SSH_PORT:-}" || "$AUTO_SSH_PORT" == "$port" ]] || return 1
     printf '%s\n' "$port"
 }
 
-get_config_file_sshd_setting() {
-    local parameter="$1" config_file="/etc/ssh/sshd_config"
-    [[ ! -f "$config_file" ]] && return 0
-    grep -iE "^\s*${parameter}\s+" "$config_file" 2>/dev/null | tail -n 1 | awk '{print $2}' || true
-}
-
-show_sshd_setting_sources() {
-    local parameter="$1"
-    info "SSH source lines for ${parameter}:"
-    grep -RinE "^\s*${parameter}\s+" /etc/ssh/sshd_config /etc/ssh/sshd_config.d 2>/dev/null | sed 's/^/  - /' || true
-}
-
 get_effective_sysctl_config() {
-    sysctl "$1" >/dev/null 2>&1 && sysctl -n "$1" || echo "not_set"
-}
-
-get_persisted_sysctl_config() {
-    local param="$1"
-    local escaped
-    escaped=$(printf '%s' "$param" | sed 's/[][\.^$*+?{}|()]/\\&/g')
-    awk -F= -v pat="^""$escaped""$" '
-        /^[[:space:]]*#/ { next }
-        NF >= 2 {
-            key=$1; val=$2
-            gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
-            if (key ~ pat) {
-                gsub(/^[[:space:]]+|[[:space:]]+$/, "", val)
-                sub(/[[:space:]]*#.*/, "", val)
-                found=val
-            }
-        }
-        END { if (found != "") print found }
-    ' /etc/sysctl.conf /etc/sysctl.d/*.conf /usr/lib/sysctl.d/*.conf /lib/sysctl.d/*.conf 2>/dev/null | tail -n 1
+    sysctl -n "$1" 2>/dev/null || echo "not_set"
 }
 
 ssh_values_matching_regex() {
@@ -2192,30 +2142,13 @@ host_has_container_networks() {
     ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | grep -Eq '^(docker0|cni0|podman0|br-|virbr|lxcbr)'
 }
 
-sysctl_expected_description() {
-    local param="$1" desired="$2"
-    case "$param" in
-        net.ipv4.conf.all.rp_filter|net.ipv4.conf.default.rp_filter)
-            if host_has_container_networks; then
-                echo "${desired} or 2 (container/bridge host)"
-            else
-                echo "$desired"
-            fi
-            ;;
-        *) echo "$desired" ;;
-    esac
-}
-
 sysctl_value_matches_policy() {
     local param="$1" desired="$2" current="$3"
     case "$param" in
-        net.ipv4.conf.all.rp_filter|net.ipv4.conf.default.rp_filter)
-            if host_has_container_networks; then
-                [[ "$current" == "1" || "$current" == "2" ]]
-            else
-                [[ "$current" == "$desired" ]]
-            fi
-            ;;
+        # Loose mode can be required for asymmetric routing, even without Docker.
+        net.ipv4.conf.*.rp_filter) [[ "$current" == 1 || "$current" == 2 ]] ;;
+        net.ipv6.conf.*.accept_source_route) [[ "$current" =~ ^-[1-9][0-9]*$ ]] ;;
+        kernel.yama.ptrace_scope) [[ "$current" =~ ^[123]$ ]] ;;
         *) [[ "$current" == "$desired" ]] ;;
     esac
 }
@@ -2229,7 +2162,7 @@ load_sysctl_policy() {
         ["net.ipv4.conf.all.secure_redirects"]="0"      ["net.ipv4.conf.default.secure_redirects"]="0"
         ["net.ipv4.conf.all.send_redirects"]="0"        ["net.ipv4.conf.default.send_redirects"]="0"
         ["net.ipv4.conf.all.accept_source_route"]="0"   ["net.ipv4.conf.default.accept_source_route"]="0"
-        ["net.ipv6.conf.all.accept_source_route"]="0"   ["net.ipv6.conf.default.accept_source_route"]="0"
+        ["net.ipv6.conf.all.accept_source_route"]="-1"  ["net.ipv6.conf.default.accept_source_route"]="-1"
         ["net.ipv4.conf.all.log_martians"]="1"          ["net.ipv4.conf.default.log_martians"]="1"
         ["net.ipv4.icmp_echo_ignore_broadcasts"]="1"    ["net.ipv4.icmp_ignore_bogus_error_responses"]="1"
         ["net.ipv4.tcp_syncookies"]="1"                 ["net.ipv4.tcp_rfc1337"]="1"
@@ -2238,50 +2171,26 @@ load_sysctl_policy() {
         ["kernel.yama.ptrace_scope"]="1"                ["kernel.core_uses_pid"]="1"
         ["fs.protected_hardlinks"]="1"                  ["fs.protected_symlinks"]="1"
         ["fs.protected_fifos"]="2"                      ["fs.protected_regular"]="2"
-        ["fs.suid_dumpable"]="0"
     )
 }
 
 normalize_octal_umask() {
-    local value="${1:-}"
-    value="${value//[^0-7]/}"
-    [[ -n "$value" ]] || return 1
-    printf '%03o\n' "$((8#$value))"
+    [[ ${1:-} =~ ^0?[0-7]{3}$ ]] || return 1
+    printf '%03o\n' "$((8#$1))"
 }
-
 octal_umask_is_restrictive_enough() {
-    local normalized
-    normalized=$(normalize_octal_umask "$1" 2>/dev/null) || return 1
-    (( 8#$normalized >= 8#027 ))
+    local mask required
+    mask=$(normalize_octal_umask "$1") || return 1
+    required=${AUTO_LOGIN_UMASK:-027}
+    [[ $required =~ ^0?[0-7]{3}$ ]] || return 1
+    (( (8#$mask & 8#027) == 8#027 && (8#$mask & 8#$required) == 8#$required ))
+}
+merge_umask() {
+    local mask
+    mask=$(normalize_octal_umask "$1") || mask=000
+    printf '%03o\n' "$((8#$mask | 8#${AUTO_LOGIN_UMASK:-027}))"
 }
 
-get_ssh_crypto_policy_values() {
-    local mode="$1"
-    case "$mode" in
-        strict)
-            cat <<'POLICY_EOF'
-KexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org,diffie-hellman-group16-sha512
-Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com
-MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com
-POLICY_EOF
-            ;;
-        modern)
-            cat <<'POLICY_EOF'
-KexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org,diffie-hellman-group-exchange-sha256,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512
-Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes128-ctr
-MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-512,hmac-sha2-256,umac-128@openssh.com
-POLICY_EOF
-            ;;
-        fips-compatible)
-            cat <<'POLICY_EOF'
-KexAlgorithms ecdh-sha2-nistp384,ecdh-sha2-nistp256,diffie-hellman-group-exchange-sha256,diffie-hellman-group16-sha512,diffie-hellman-group14-sha256
-Ciphers aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr
-MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512,hmac-sha2-256
-POLICY_EOF
-            ;;
-        *) return 1 ;;
-    esac
-}
 
 append_audit_watch_if_exists() {
     local outfile="$1" path="$2" perms="$3" key="$4"
@@ -2298,167 +2207,53 @@ set_or_append_login_defs_key() {
     fi
 }
 
-set_sshd_param() {
-    local key="$1" value="$2" file="$3"
-    local current_val
-    current_val=$(grep -iE "^\s*${key}\s+" "$file" 2>/dev/null | tail -n 1 | awk '{print $2}' || true)
-    if [[ -n "$current_val" ]] && \
-       [[ "$(echo "$current_val" | tr '[:upper:]' '[:lower:]')" == "$(echo "$value" | tr '[:upper:]' '[:lower:]')" ]]; then
-        return 1
-    fi
-    if grep -qE "^\s*#?\s*${key}" "$file"; then
-        sed -i -E "s|^\s*#?\s*(${key})\s+.*|${key} ${value}|" "$file"
-    else
-        echo "${key} ${value}" >> "$file"
-    fi
-    info "  Set '${key} ${value}'"
-    return 0
-}
-
-apply_sshd_config() {
-    local temp_file="$1" target="/etc/ssh/sshd_config"
-    if $DRY_RUN; then
-        dry_run_echo "sshd -t -f '$temp_file' && mv '$temp_file' '$target'"
-        rm -f "$temp_file" 2>/dev/null; return 0
-    fi
-    if sshd -t -f "$temp_file" 2>/dev/null; then
-        mv "$temp_file" "$target" && { chmod 644 "$target"; success "SSHD config applied."; return 0; } \
-            || error "Failed to move temp SSHD config."
-    else
-        error "SSHD config syntax check failed — changes NOT applied."
-    fi
-    rm -f "$temp_file" 2>/dev/null
-    restore_file "$target"
-    return 1
-}
-
-restart_ssh() {
-    local reason="${1:-config change}"
-    info "Restarting SSH ($SSH_SERVICE) — $reason..."
-    run_cmd "SERVICE_RESTARTED:$SSH_SERVICE" systemctl restart "$SSH_SERVICE" || { error "SSH restart failed!"; return 1; }
-    success "SSH restarted."
-    $DRY_RUN && return 0
-    sleep 1
-    systemctl is-active --quiet "$SSH_SERVICE" || { error "SSH not active after restart!"; return 1; }
-    return 0
-}
 
 ensure_service_running() {
     local service="$1"
-    local needs_start=false needs_enable=false
-    systemctl is-active  --quiet "$service" 2>/dev/null || needs_start=true
-    systemctl is-enabled --quiet "$service" 2>/dev/null || needs_enable=true
-    if $needs_start; then
-        ask_yes_no "Start '$service'?" "y" && {
-            run_cmd "SERVICE_STARTED:$service" systemctl start "$service" && {
-                success "'$service' started."
-                txlog "SERVICE_STARTED" "$service"
-            } || error "Failed to start '$service'."
-        }
-    else success "'$service' is active."; fi
-    if $needs_enable; then
-        ask_yes_no "Enable '$service' on boot?" "y" && {
-            run_cmd "SERVICE_ENABLED:$service" systemctl enable "$service" && {
-                success "'$service' enabled."
-                txlog "SERVICE_ENABLED" "$service"
-            } || error "Failed to enable '$service'."
-        }
-    else success "'$service' is enabled."; fi
+    backup_service "$service" || return 1
+    if ! systemctl is-active --quiet "$service" 2>/dev/null && ask_yes_no "$(ui 'Dienst starten?' 'Start service?') $service" "y"; then
+        run_cmd "SERVICE_STARTED:$service" systemctl start "$service" || return 1
+        txlog SERVICE_STARTED "$service" || return 1
+    fi
+    if ! systemctl is-enabled --quiet "$service" 2>/dev/null && ask_yes_no "$(ui 'Beim Booten aktivieren?' 'Enable at boot?') $service" "y"; then
+        run_cmd "SERVICE_ENABLED:$service" systemctl enable "$service" || return 1
+        txlog SERVICE_ENABLED "$service" || return 1
+    fi
 }
 
 is_fail2ban_jail_enabled() {
-    local jail_name="$1" jail_local="/etc/fail2ban/jail.local"
-    [[ ! -f "$jail_local" ]] && return 1
-    awk -v jail="[$jail_name]" '
-        $0 == jail {in_section=1; next}
-        /^\s*\[/ && in_section { exit }
-        in_section && /^\s*enabled\s*=\s*true/ { found=1; exit }
-        END { exit !found }
-    ' "$jail_local"
+    systemctl is-active --quiet fail2ban 2>/dev/null &&
+        fail2ban-client status "$1" >/dev/null 2>&1
 }
 
 get_apt_conf_value() {
-    local file="$1" key="$2" line value
-    [[ -f "$file" ]] || return 1
-    line=$(grep -E "^\s*(//\s*)?${key}\s+" "$file" 2>/dev/null | tail -n 1 || true)
-    [[ -n "$line" ]] || return 1
-    [[ "$line" =~ ^[[:space:]]*// ]] && return 1
-    value=$(printf '%s
-' "$line" | sed -E 's/.*"([^"]*)".*//;t; s/.*[[:space:]](true|false)[[:space:]]*;.*//;t; s/.*[[:space:]]([0-9:]+)[[:space:]]*;.*//')
-    [[ -n "$value" ]] || return 1
-    printf '%s
-' "$value"
+    # Parse apt-config dump output or an individual file without evaluating shell code.
+    awk -v key="$2" 'tolower($1) == tolower(key) {v=$2; gsub(/^"|";$|;$/, "", v)} END {if (v != "") print v; else exit 1}' "$1"
 }
 
 unattended_upgrades_policy_diff() {
-    local periodic_file="/etc/apt/apt.conf.d/20auto-upgrades"
-    local config_file="/etc/apt/apt.conf.d/50unattended-upgrades"
-    local diffs=() value
-
-    is_package_installed unattended-upgrades || { echo "package missing"; return 0; }
-
-    grep -qE '^\s*APT::Periodic::Update-Package-Lists\s*"1"\s*;' "$periodic_file" 2>/dev/null || diffs+=("Update-Package-Lists!=1")
-    grep -qE '^\s*APT::Periodic::Unattended-Upgrade\s*"1"\s*;' "$periodic_file" 2>/dev/null || diffs+=("Unattended-Upgrade!=1")
-
-    local -A desired_params=(
-        ["Unattended-Upgrade::AutoFixInterruptedDpkg"]="true"
-        ["Unattended-Upgrade::MinimalSteps"]="true"
-        ["Unattended-Upgrade::MailReport"]="on-change"
-        ["Unattended-Upgrade::Remove-Unused-Kernel-Packages"]="true"
-        ["Unattended-Upgrade::Remove-New-Unused-Dependencies"]="true"
-        ["Unattended-Upgrade::Remove-Unused-Dependencies"]="true"
-        ["Unattended-Upgrade::Automatic-Reboot"]="true"
-        ["Unattended-Upgrade::Automatic-Reboot-WithUsers"]="false"
-        ["Unattended-Upgrade::Automatic-Reboot-Time"]="02:00"
-    )
-    local key
-    for key in "${!desired_params[@]}"; do
-        value=$(get_apt_conf_value "$config_file" "$key" 2>/dev/null || true)
-        [[ "$value" == "${desired_params[$key]}" ]] || diffs+=("${key}!=${desired_params[$key]}")
+    local config key value timer
+    is_package_installed unattended-upgrades || { ui "Paket fehlt" "Package missing"; return; }
+    config=$(mktemp_tracked) || { echo "mktemp"; return; }
+    LC_ALL=C apt-config dump > "$config" 2>/dev/null || { echo "apt-config"; return; }
+    value=$(get_apt_conf_value "$config" APT::Periodic::Enable || true)
+    case "${value,,}" in ''|1|true|on|yes) ;; *) echo "APT::Periodic::Enable=$value" ;; esac
+    for key in APT::Periodic::Update-Package-Lists APT::Periodic::Unattended-Upgrade; do
+        value=$(get_apt_conf_value "$config" "$key" || true)
+        [[ "$value" =~ ^[1-9][0-9]*$ || "$value" == always ]] || echo "$key=${value:-?}"
     done
-
-    ((${#diffs[@]})) && printf '%s
-' "${diffs[*]}"
+    for timer in apt-daily.timer apt-daily-upgrade.timer; do
+        systemctl is-enabled --quiet "$timer" 2>/dev/null &&
+            systemctl is-active --quiet "$timer" 2>/dev/null || echo "$timer"
+    done
     return 0
 }
 
-fail2ban_get_setting() {
-    local section="$1" key="$2" file="${3:-/etc/fail2ban/jail.local}"
-    [[ -f "$file" ]] || return 1
-    awk -v section="[$section]" -v key="$key" '
-        $0 == section { in_section=1; next }
-        /^\s*\[/ && in_section { exit }
-        in_section {
-            if ($0 ~ "^[[:space:]]*" key "[[:space:]]*=") {
-                sub("^[[:space:]]*" key "[[:space:]]*=[[:space:]]*", "")
-                gsub(/^[[:space:]]+|[[:space:]]+$/, "")
-                print
-                exit
-            }
-        }
-    ' "$file"
-}
-
-fail2ban_policy_diff() {
-    local jail_local="/etc/fail2ban/jail.local"
-    local diffs=() ignoreip line
-
-    is_package_installed fail2ban || { echo "package missing"; return 0; }
-    systemctl is-active --quiet fail2ban 2>/dev/null || diffs+=("service inactive")
-    [[ -f "$jail_local" ]] || { echo "jail.local missing"; return 0; }
-    is_fail2ban_jail_enabled "sshd" || diffs+=("sshd jail disabled")
-
-    [[ "$(fail2ban_get_setting DEFAULT bantime "$jail_local" 2>/dev/null || true)" == "1h" ]] || diffs+=("bantime!=1h")
-    [[ "$(fail2ban_get_setting DEFAULT findtime "$jail_local" 2>/dev/null || true)" == "10m" ]] || diffs+=("findtime!=10m")
-    [[ "$(fail2ban_get_setting DEFAULT maxretry "$jail_local" 2>/dev/null || true)" == "3" ]] || diffs+=("maxretry!=3")
-
-    ignoreip=$(awk '/^\s*\[DEFAULT\]/{d=1;next} /^\s*\[/{d=0} d&&/^\s*ignoreip\s*=/{sub(/^\s*ignoreip\s*=\s*/,""); cl=$0; while(getline>0&&$0~/^[[:space:]]/) cl=cl " " $0; gsub(/[[:space:]]+/," ",cl); print cl; exit}' "$jail_local" 2>/dev/null || true)
-    [[ "$ignoreip" == *"127.0.0.1/8"* ]] || diffs+=("ignoreip missing 127.0.0.1/8")
-    [[ "$ignoreip" == *"::1"* ]] || diffs+=("ignoreip missing ::1")
-
-    ((${#diffs[@]})) && printf '%s
-' "${diffs[*]}"
-    return 0
+# install_managed_file returns 1 for an already identical file.
+install_policy_file() {
+    local result=0
+    install_managed_file "$1" "$2" 644 || result=$?
+    (( result == 0 || result == 1 ))
 }
 
 declare -A ufw_rules=()
@@ -2469,20 +2264,6 @@ is_ufw_allowed() {
     return 1
 }
 
-get_container_ports() {
-    command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && \
-        docker ps --format '{{.Ports}}' 2>/dev/null | \
-            grep -oP '0\.0\.0\.0:(\d+)->(\d+)/(tcp|udp)' | \
-            while IFS= read -r mapping; do
-                echo "$(echo "$mapping" | grep -oP '0\.0\.0\.0:\K\d+'),$(echo "$mapping" | grep -oP '(tcp|udp)$'),docker-container"
-            done
-    command -v podman >/dev/null 2>&1 && \
-        podman ps --format '{{.Ports}}' 2>/dev/null | \
-            grep -oP '0\.0\.0\.0:(\d+)->(\d+)/(tcp|udp)' | \
-            while IFS= read -r mapping; do
-                echo "$(echo "$mapping" | grep -oP '0\.0\.0\.0:\K\d+'),$(echo "$mapping" | grep -oP '(tcp|udp)$'),podman-container"
-            done
-}
 
 get_listening_ports() {
     local proto flag state line socket port proc rows
@@ -2491,10 +2272,11 @@ get_listening_ports() {
         else flag=-lunp; state=UNCONN; fi
         rows="$(LC_ALL=C ss "$flag")" || return 1
         while IFS= read -r line; do
-            [[ "$line" == "$state"* ]] || continue
+            case "$line" in ''|State*|Netid*) continue ;; "$state"*) ;; *) return 1 ;; esac
             read -r _ _ _ socket _ <<< "$line"
+            case "$socket" in 127.*:*|'[::1]:'*|'[::ffff:127.'*:*) continue ;; esac
             port="${socket##*:}"
-            validate_port "$port" || return 1
+            [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && validate_port "$port" || return 1
             proc=unknown
             if [[ "$line" =~ users:\(\(\"([^\"]+)\" ]]; then proc="${BASH_REMATCH[1]}"; fi
             printf '%s,%s,%s\n' "$port" "$proto" "$proc"
@@ -2506,48 +2288,150 @@ ufw_is_active() {
     [[ "${1%%$'\n'*}" == 'Status: active' ]]
 }
 
-is_ip_covered_by_ignoreip() {
-    local check_item="$1"; shift; local ignore_list=("$@")
-    local ip="" subnet=""
-    [[ "$check_item" =~ / ]] && subnet="$check_item" || {
-        ip="$check_item"
-        [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && subnet="$(echo "$ip" | cut -d. -f1-3).0/24"
-    }
-    local entry
-    for entry in "${ignore_list[@]}"; do
-        [[ "$ip" == "$entry" || "$subnet" == "$entry" ]] && return 0
-        [[ -n "$ip" ]] && {
-            { [[ "$entry" == "192.168.0.0/16" ]] && [[ "$ip" =~ ^192\.168\. ]]; } && return 0
-            { [[ "$entry" == "172.16.0.0/12" ]] && [[ "$ip" =~ ^172\.(1[6-9]|2[0-9]|3[01])\. ]]; } && return 0
-            { [[ "$entry" == "10.0.0.0/8" ]] && [[ "$ip" =~ ^10\. ]]; } && return 0
-        }
+ufw_host_baseline_active() {
+    local status
+    status=$(LC_ALL=C ufw status verbose 2>/dev/null) || return 1
+    ufw_is_active "$status" && grep -Eq '^Default: (deny|reject) \(incoming\)' <<< "$status"
+}
+
+fail2ban_port_matches() {
+    # 0 = covered, 1 = definitely absent, 2 = cannot interpret the action.
+    local value="$1" port="$2" item first last alias result=1
+    local -a items=()
+    [[ -n "$value" ]] || return 2
+    IFS=, read -ra items <<< "$value"
+    for item in "${items[@]}"; do
+        item="${item//[[:space:]]/}"
+        if [[ "$item" =~ ^([0-9]+)[:-]([0-9]+)$ ]]; then
+            first="${BASH_REMATCH[1]}"
+            last="${BASH_REMATCH[2]}"
+            if ! validate_port "$first" || ! validate_port "$last" || (( first > last )); then
+                result=2
+            elif (( port >= first && port <= last )); then
+                return 0
+            fi
+        else
+            if [[ "$item" =~ ^[[:alpha:]][[:alnum:]_-]*$ ]]; then
+                alias=$(getent services "$item/tcp" 2>/dev/null | awk '{print $2}') || alias=''
+                item="${alias%/tcp}"
+            fi
+            if ! validate_port "$item"; then result=2
+            elif [[ "$item" == "$port" ]]; then return 0; fi
+        fi
     done
-    return 1
+    return "$result"
 }
 
-
-print_auditd_observability_info() {
-    echo
-    info "${C_BOLD}Auditd – relevante Logs und Befehle:${C_RESET}"
-    echo "  - Rohlog:              /var/log/audit/audit.log"
-    echo "  - Regeln:              $AUDITD_RULES"
-    echo "  - Service-Log:         journalctl -u auditd -xe"
-    echo "  - Aktive Regeln:       auditctl -l"
-    echo "  - Suche nach Key:      ausearch -k sudo_usage -ts today"
-    echo "  - $(tr_msg summary_label):           aureport -au -i"
-    echo
+assess_fail2ban_ssh() {
+    local port actions action ports protocol kind result unknown=false known=false
+    local -a names=()
+    if ! is_package_installed fail2ban || ! is_fail2ban_jail_enabled sshd; then
+        record_check FAIL2BAN FAIL "$(ui 'Fail2ban oder SSH-Jail nicht aktiv' 'Fail2ban or sshd jail inactive')"
+        return
+    fi
+    if ! port=$(get_ssh_port) || ! actions=$(LC_ALL=C fail2ban-client get sshd actions 2>/dev/null); then
+        record_check FAIL2BAN WARN "$(ui 'SSH-Port oder Sperraktionen unbekannt' 'SSH port or ban actions unavailable')"
+        return
+    fi
+    # fail2ban-client lists comma-separated actions below an optional heading.
+    actions="${actions#The jail sshd has the following actions:}"
+    IFS=, read -ra names <<< "${actions//$'\n'/,}"
+    for action in "${names[@]}"; do
+        action="${action//[[:space:]]/}"
+        case "$action" in ''|mail*|sendmail*|notify*|abuseipdb*) continue ;; esac
+        if [[ ! "$action" =~ ^(iptables|nftables|firewallcmd)(-[[:alnum:]_.-]+)?$ ]]; then
+            unknown=true
+            continue
+        fi
+        protocol=$(fail2ban-client get sshd action "$action" protocol 2>/dev/null) || protocol=''
+        protocol="${protocol//[[:space:]]/}"
+        case ",$protocol," in
+            *,tcp,*|*,all,*) ;;
+            ,udp,) known=true; continue ;;
+            *) unknown=true; continue ;;
+        esac
+        # Older releases expose allports only in the action name. Such actions
+        # may still report a default 'ssh' port which does not limit the ban.
+        kind=$(fail2ban-client get sshd action "$action" type 2>/dev/null) || kind=''
+        if [[ "$kind" == allports || ( -z "$kind" && "$action" == *-allports ) ]]; then
+            record_check FAIL2BAN PASS "sshd · $action · $(ui 'alle TCP-Ports' 'all TCP ports')"
+            return
+        fi
+        case "$kind" in ''|multiport|oneport) ;; *) unknown=true; continue ;; esac
+        ports=$(fail2ban-client get sshd action "$action" port 2>/dev/null) || ports=''
+        result=0
+        fail2ban_port_matches "$ports" "$port" || result=$?
+        case "$result" in
+            0) record_check FAIL2BAN PASS "sshd · $action · $port/tcp"; return ;;
+            1) known=true ;;
+            *) unknown=true ;;
+        esac
+    done
+    if $known && ! $unknown; then
+        record_check FAIL2BAN FAIL "$(ui 'SSH-Jail aktiv, Sperraktionen erfassen diesen Port nicht' 'SSH jail active, ban actions miss this port') — $port/tcp"
+    else
+        record_check FAIL2BAN WARN "$(ui 'SSH-Jail aktiv, Portabdeckung manuell prüfen' 'SSH jail active, verify port coverage manually') — $port/tcp"
+    fi
 }
+
+assess_apt_upgrades() {
+    local diff trigger result timer_result stamp now
+    diff=$(unattended_upgrades_policy_diff)
+    if [[ -n "$diff" ]]; then
+        record_check UNATTENDED_UPGRADES FAIL "$(ui 'Automatische Updates prüfen' 'Check automatic upgrades') — ${diff//$'\n'/, }"
+        return
+    fi
+    # Result=success can be the initial state of a service that never ran.
+    # A timer trigger does not by itself prove updates were installed.
+    result=$(systemctl show -p Result --value apt-daily-upgrade.service 2>/dev/null) || result=''
+    timer_result=$(systemctl show -p Result --value apt-daily-upgrade.timer 2>/dev/null) || timer_result=''
+    trigger=$(LC_ALL=C TZ=UTC systemctl show -p LastTriggerUSec --value apt-daily-upgrade.timer 2>/dev/null) || trigger=''
+    if [[ ( -n "$result" && "$result" != success ) || ( -n "$timer_result" && "$timer_result" != success ) ]]; then
+        record_check UNATTENDED_UPGRADES FAIL "apt-daily-upgrade · Service=${result:-?} · Timer=${timer_result:-?}"
+        return
+    fi
+    if [[ "$trigger" =~ ^[0-9]{15,17}$ ]]; then
+        stamp=$((10#$trigger / 1000000))
+    elif [[ "$trigger" == *-*-* ]]; then
+        stamp=$(LC_ALL=C TZ=UTC date -d "$trigger" +%s 2>/dev/null) || stamp=0
+    else
+        stamp=0
+    fi
+    now=$(date +%s)
+    if [[ "$result" != success || "$stamp" == 0 ]] || (( stamp > now )); then
+        record_check UNATTENDED_UPGRADES WARN "$(ui 'APT-Timer aktiv, letzter Lauf nicht bestätigt' 'APT timers active, last run unconfirmed')"
+    elif (( now - stamp > 172800 )); then
+        record_check UNATTENDED_UPGRADES WARN "$(ui 'Letzte Auslösung des täglichen APT-Timers vor mehr als 48 Stunden' 'Daily APT timer last triggered over 48 hours ago') — $trigger"
+    else
+        record_check UNATTENDED_UPGRADES PASS "apt-daily-upgrade · Result=$result · $trigger"
+    fi
+}
+
+assess_network_services() {
+    if is_package_installed ufw && ufw_host_baseline_active; then
+        if $HOST_HAS_DOCKER || $HOST_HAS_PODMAN || host_has_container_networks; then
+            record_check UFW_ACTIVE WARN "$(ui 'UFW aktiv. Veröffentlichte Container-Ports separat prüfen.' 'UFW active. Check published container ports separately.')"
+        else
+            record_check UFW_ACTIVE PASS "$(ui 'UFW aktiv, eingehend standardmäßig gesperrt' 'UFW active, incoming traffic denied by default')"
+        fi
+    else
+        record_check UFW_ACTIVE FAIL "$(ui 'UFW fehlt, ist inaktiv oder eingehende Verbindungen sind nicht standardmäßig gesperrt' 'UFW missing, inactive or incoming traffic not denied by default')"
+    fi
+    assess_fail2ban_ssh
+    assess_apt_upgrades
+}
+
 
 print_aide_observability_info() {
     local helper cfg_auto="/var/lib/aide/aide.conf.autogenerated" cfg_static="/etc/aide/aide.conf"
     helper="$(aide_find_helper 2>/dev/null || true)"
     echo
-    info "${C_BOLD}AIDE – relevante Logs und Befehle:${C_RESET}"
-    echo "  - Sammellog:           /var/log/aide-check.log"
-    echo "  - Tagesreports:        /var/log/aide-report-YYYYMMDD.log"
+    info "${C_BOLD}AIDE · $(ui 'Protokolle und Konfiguration' 'Logs and configuration')${C_RESET}"
+    echo "  - Status               /var/log/security-script/aide-status"
+    echo "  - $(ui Tagesberichte 'Daily reports')       /var/log/security-script/aide-report-YYYYMMDD.log"
     echo "  - Init-Log:            $AIDE_INIT_LOG"
-    echo "  - Lokale Excludes:     $AIDE_LOCAL_EXCLUDES"
-    echo "  - Generierte Config:   $cfg_auto"
+    echo "  - $(ui Ausnahmen Exclusions)            $AIDE_LOCAL_EXCLUDES"
+    echo "  - $(ui Konfiguration Configuration)        $cfg_auto"
     if [[ -n "$helper" ]]; then
         echo "  - AIDE-Helper:         $helper"
         echo "  - Manueller Check:     $helper && aide --config=$cfg_auto --check"
@@ -2567,49 +2451,11 @@ print_aide_observability_info() {
     echo
 }
 
-ssh_dropin_validate_and_restore() {
-    local sshd_test_output
-    if sshd_test_output=$(sshd -t 2>&1); then
-        return 0
-    fi
-    error "SSHD validation failed after writing $SSHD_HARDENING_DROPIN"
-    [[ -n "$sshd_test_output" ]] && error "$sshd_test_output"
-    if [[ -f "${SSHD_HARDENING_DROPIN}${BACKUP_SUFFIX}" ]]; then
-        restore_file "$SSHD_HARDENING_DROPIN" >/dev/null 2>&1 || true
-    else
-        rm -f "$SSHD_HARDENING_DROPIN" >/dev/null 2>&1 || true
-    fi
-    return 1
-}
 
 normalize_sshd_include_path() {
-    if $DRY_RUN; then dry_run_echo "Check Include in $1"; return 1; fi
-    local f="$1"
-    [[ -f "$f" ]] || return 2
-    local before after changed=1
-    before=$(sha256sum "$f" 2>/dev/null | awk '{print $1}')
-    if grep -Eq '^[[:space:]]*Include[[:space:]]+/tmp/[^[:space:]]+/sshd_config\.d/\*\.conf([[:space:]]|$)' "$f"; then
-        sed -i -E 's|^[[:space:]]*Include[[:space:]]+/tmp/[^[:space:]]+/sshd_config\.d/\*\.conf([[:space:]]*)$|Include /etc/ssh/sshd_config.d/*.conf|' "$f"
-    elif grep -Eq '^[[:space:]]*Include[[:space:]]+.+sshd_config\.d/\*\.conf([[:space:]]|$)' "$f"          && ! grep -Eq '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf([[:space:]]|$)' "$f"; then
-        sed -i -E '0,/^[[:space:]]*Include[[:space:]]+.+sshd_config\.d\/\*\.conf([[:space:]]|$)/s|^[[:space:]]*Include[[:space:]]+.+sshd_config\.d/\*\.conf([[:space:]]|$)|Include /etc/ssh/sshd_config.d/*.conf|' "$f"
-    elif ! grep -Eq '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf([[:space:]]|$)' "$f"; then
-        sed -i '1i Include /etc/ssh/sshd_config.d/*.conf' "$f"
-    fi
-    after=$(sha256sum "$f" 2>/dev/null | awk '{print $1}')
-    [[ "$before" != "$after" ]] && changed=0
-    return $changed
+    # Do not edit the main file, especially on systems with custom Match/Include rules.
+    grep -Eiq '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config[.]d/[*][.]conf([[:space:]]|$)' "$1"
 }
-
-ssh_uses_keyboard_interactive() {
-    local auth_methods
-    auth_methods=$(get_effective_sshd_config "AuthenticationMethods" 2>/dev/null || true)
-    [[ -z "$auth_methods" ]] && \
-        auth_methods=$(grep -ihRE '^[[:space:]]*AuthenticationMethods[[:space:]]+' \
-            /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null | \
-            tail -n 1 | awk '{print $2}' || true)
-    [[ "${auth_methods,,}" == *"keyboard-interactive"* ]]
-}
-
 
 ssh_detect_pam_2fa_modules() {
     local pam_file="/etc/pam.d/sshd"
@@ -2623,11 +2469,6 @@ ssh_detect_pam_2fa_modules() {
     printf '%s\n' "${mods[*]}"
 }
 
-ssh_file_disables_keyboard_interactive_path() {
-    local f="$1"
-    [[ -f "$f" ]] || return 1
-    grep -Eqi '^[[:space:]]*(ChallengeResponseAuthentication|KbdInteractiveAuthentication)[[:space:]]+no\b' "$f"
-}
 
 auditd_unit_exists() {
     systemctl list-unit-files --type=service 2>/dev/null | awk '{print $1}' | grep -qx 'auditd.service'
@@ -2635,46 +2476,6 @@ auditd_unit_exists() {
 
 auditd_is_active() {
     systemctl is-active --quiet auditd 2>/dev/null || pgrep -x auditd >/dev/null 2>&1
-}
-
-ensure_auditd_service_available() {
-    auditd_unit_exists && return 0
-    auditd_is_active && return 0
-    warn "auditd package vorhanden, aber auditd.service fehlt. Versuche Reinstallation..."
-    if $DRY_RUN; then
-        dry_run_echo "Reinstall auditd audispd-plugins"
-        return 1
-    fi
-    ensure_apt_updated || return 1
-    apt-get install --reinstall -y auditd audispd-plugins >/dev/null 2>&1 || true
-    systemctl daemon-reload >/dev/null 2>&1 || true
-    auditd_unit_exists || auditd_is_active
-}
-
-
-apparmor_kernel_enabled() {
-    [[ -r /sys/module/apparmor/parameters/enabled ]] && grep -qx 'Y' /sys/module/apparmor/parameters/enabled
-}
-
-apparmor_profiles_loaded() {
-    aa-status 2>/dev/null | sed -n 's/^\([0-9][0-9]*\) profiles are loaded\..*//p' | head -1
-}
-
-apparmor_profiles_enforced() {
-    aa-status 2>/dev/null | grep "profiles are in enforce mode" | grep -oP '^\d+' || echo "0"
-}
-
-apparmor_profiles_complain() {
-    aa-status 2>/dev/null | grep "profiles are in complain mode" | grep -oP '^\d+' || echo "0"
-}
-
-apparmor_is_effectively_enabled() {
-    command -v aa-status >/dev/null 2>&1 || return 1
-    apparmor_kernel_enabled || return 1
-    local loaded enforced
-    loaded="$(apparmor_profiles_loaded)"; loaded=${loaded:-0}
-    enforced="$(apparmor_profiles_enforced)"; enforced=${enforced:-0}
-    (( loaded >= 2 && enforced >= 1 ))
 }
 
 aide_collect_config_files() {
@@ -2726,51 +2527,60 @@ aide_get_config_path() {
     return 1
 }
 
-aide_list_candidate_paths() {
-    local config_in="" config_legacy="" config_out="" p
-    config_in="$(aide_get_config_path database_in 2>/dev/null || true)"
-    config_legacy="$(aide_get_config_path database 2>/dev/null || true)"
-    config_out="$(aide_get_config_path database_out 2>/dev/null || true)"
-
-    printf '%s\n' "$config_in" "$config_legacy" "$config_out" \
-        /var/lib/aide/aide.db /var/lib/aide/aide.db.gz \
-        /var/lib/aide/aide.db.new /var/lib/aide/aide.db.new.gz | awk 'NF && !seen[$0]++ {print $0}'
-
-    for p in /var/lib/aide/aide.db* /var/lib/*/aide.db*; do
-        [[ -e "$p" ]] && echo "$p"
-    done | awk 'NF && !seen[$0]++ {print $0}'
-}
-
-aide_baseline_exists() {
+aide_input_path() {
     local p
-    while IFS= read -r p; do
-        [[ -n "$p" && -f "$p" ]] || continue
-        [[ "$p" == *.new || "$p" == *.new.gz ]] && continue
-        [[ "$p" == *aide.db* ]] && return 0
-    done < <(aide_list_candidate_paths)
-    return 1
+    p=$(aide_get_config_path database_in 2>/dev/null || aide_get_config_path database 2>/dev/null || true)
+    if [[ -z $p ]]; then
+        p=/var/lib/aide/aide.db
+        if [[ ! -e $p && -s $p.gz ]]; then p+=.gz; fi
+    fi
+    [[ $p == /* && $p != *.new && $p != *.new.gz && $p != *'@'* ]] || return 1
+    printf '%s\n' "$p"
+}
+aide_baseline_exists() {
+    local p="${1:-}"
+    [[ -n $p ]] || p=$(aide_input_path) || return 1
+    [[ -s $p && -f $p && -r $p && ! -L $p ]] || return 1
+    # Check the database envelope, including gzip integrity when applicable.
+    if [[ $p == *.gz ]] || [[ $(od -An -tx1 -N2 "$p" | tr -d ' ') == 1f8b ]]; then
+        gzip -cd -- "$p"
+    else
+        cat -- "$p"
+    fi | awk '/^@@begin_db/{b=1} /^@@db_spec/{s=1} /^\//{n++} /^@@end_db/{e=1} END{exit !(b&&s&&n&&e)}'
+}
+assess_aide() {
+    local cfg last=unknown
+    if ! is_package_installed aide || ! aide_baseline_exists; then
+        record_check AIDE FAIL "$(ui 'AIDE oder lesbare Referenzdatenbank fehlt' 'AIDE or readable baseline missing')"
+        return
+    fi
+    cfg=$(aide_runtime_config_path) || cfg=""
+    if [[ -z $cfg ]] || ! timeout 30 aide --config="$cfg" --config-check >/dev/null 2>&1; then
+        record_check AIDE WARN "$(ui 'Konfiguration nicht verifiziert' 'Configuration unverified')"
+        return
+    fi
+    if [[ -r /var/log/security-script/aide-status ]]; then
+        read -r last < /var/log/security-script/aide-status || last=unknown
+    fi
+    if [[ $last == *' exit=0' ]] && find /var/log/security-script/aide-status -mmin -2880 -print 2>/dev/null | grep -q .; then
+        record_check AIDE PASS "$last"
+    elif [[ $last == *' exit='* && $last != *' exit=0' ]]; then
+        record_check AIDE FAIL "$(ui 'AIDE-Befund prüfen' 'Review AIDE findings') $last"
+    else
+        record_check AIDE WARN "$(ui 'Datenbank vorhanden, letzter Lauf' 'Baseline present, last check') $last"
+    fi
 }
 
 aide_promote_new_database() {
-    local current_db="" legacy_db="" p target
-    current_db="$(aide_get_config_path database_in 2>/dev/null || true)"
-    legacy_db="$(aide_get_config_path database 2>/dev/null || true)"
-
-    while IFS= read -r p; do
-        [[ -n "$p" && -f "$p" ]] || continue
-        case "$p" in
-            *.new.gz) target="${p%.new.gz}.gz" ;;
-            *.new)    target="${p%.new}" ;;
-            *)        continue ;;
-        esac
-        [[ -n "$current_db" ]] && target="$current_db"
-        [[ -z "$current_db" && -n "$legacy_db" ]] && target="$legacy_db"
-        mkdir -p "$(dirname "$target")" >/dev/null 2>&1 || true
-        cp -f "$p" "$target" || continue
-        echo "$target"
-        return 0
-    done < <(aide_list_candidate_paths)
-    return 1
+    local output=$1 target candidate
+    target=$(aide_input_path) || return 1
+    [[ $target == /var/lib/aide/* && $target != */../* && $output != "$target" ]] || return 1
+    aide_baseline_exists "$output" && backup_file "$target" || return 1
+    candidate=$(mktemp "${target}.XXXXXXXX") || return 1
+    if ! cp -- "$output" "$candidate" || ! mv -fT -- "$candidate" "$target"; then
+        rm -f -- "$candidate"
+        return 1
+    fi
 }
 
 aide_init_running() {
@@ -2847,7 +2657,7 @@ aide_write_local_excludes() {
 }
 
 aide_generate_fallback_config() {
-    local out="/var/lib/aide/aide.conf.autogenerated" refresh_log="/var/log/aide-config-refresh.log"
+    local out="/var/lib/aide/aide.conf.autogenerated" refresh_log="/var/log/security-script/aide-config-refresh.log"
     local tmp file
 
     [[ -f /etc/aide/aide.conf ]] || {
@@ -2887,7 +2697,7 @@ aide_generate_fallback_config() {
 }
 
 aide_refresh_generated_config() {
-    local refresh_log="/var/log/aide-config-refresh.log" helper=""
+    local refresh_log="/var/log/security-script/aide-config-refresh.log" helper=""
     helper="$(aide_find_helper 2>/dev/null || true)"
     if [[ -n "$helper" ]]; then
         if "$helper" >"$refresh_log" 2>&1; then
@@ -2902,112 +2712,25 @@ aide_refresh_generated_config() {
     aide_generate_fallback_config
 }
 
-aide_stop_stale_processes() {
-    local pids pid
-    pids=$(pgrep -x aide 2>/dev/null || true)
-    [[ -z "$pids" ]] && pids=$(pgrep -x aideinit 2>/dev/null || true)
-    [[ -z "$pids" ]] && return 0
-
-    warn "AIDE process already running: $pids"
-    warn "Stopping stale AIDE process before starting a new initialization."
-    while read -r pid; do
-        [[ -n "$pid" ]] || continue
-        kill -TERM "$pid" 2>/dev/null || true
-    done <<< "$pids"
-    sleep 2
-    while read -r pid; do
-        [[ -n "$pid" ]] || continue
-        kill -0 "$pid" 2>/dev/null || continue
-        kill -KILL "$pid" 2>/dev/null || true
-    done <<< "$pids"
-}
-
 run_aide_init_command() {
-    local timeout_value="${AIDE_INIT_TIMEOUT:-0}" rc=0 cfg=""
-    local -a cmd=() pre_cmd=()
-    : > "$AIDE_INIT_LOG"
-
-    aide_stop_stale_processes || true
-    rm -f /var/lib/aide/aide.db.new /var/lib/aide/aide.db.new.gz >/dev/null 2>&1 || true
-
-    if ! aide_write_local_excludes; then
-        error "Could not write local AIDE excludes."
-        return 1
-    fi
-    if ! aide_refresh_generated_config; then
-        return 1
-    fi
-
-    cfg="$(aide_runtime_config_path 2>/dev/null || true)"
-    if [[ -z "$cfg" || ! -f "$cfg" ]]; then
-        error "No usable AIDE config found for initialization."
-        return 1
-    fi
-
-    command -v nice >/dev/null 2>&1 && pre_cmd+=(nice -n 19)
-    command -v ionice >/dev/null 2>&1 && pre_cmd+=(ionice -c3)
-
-    if (( timeout_value > 0 )) && command -v timeout >/dev/null 2>&1; then
-        cmd=("${pre_cmd[@]}" timeout --foreground "$timeout_value" aide --config="$cfg" --init)
-    else
-        cmd=("${pre_cmd[@]}" aide --config="$cfg" --init)
-    fi
-
-    "${cmd[@]}" </dev/null >>"$AIDE_INIT_LOG" 2>&1 &
+    local timeout_value="${AIDE_INIT_TIMEOUT:-0}" cfg rc=0 output
+    local -a cmd=(nice -n 19)
+    if aide_init_running; then error "AIDE · $(ui 'Initialisierung läuft' 'Already running')"; return 1; fi
+    backup_file /var/lib/aide/aide.conf.autogenerated || return 1
+    aide_write_local_excludes && aide_refresh_generated_config || return 1
+    cfg=$(aide_runtime_config_path) || return 1
+    output=$(aide_get_config_path database_out 2>/dev/null || true)
+    output=${output:-/var/lib/aide/aide.db.new}
+    [[ $output == /var/lib/aide/* && $output != */../* && ( $output == *.new || $output == *.new.gz ) ]] || return 1
+    backup_file "$output" || return 1
+    command -v ionice >/dev/null && cmd+=(ionice -c3)
+    if (( timeout_value > 0 )); then cmd+=(timeout --foreground "$timeout_value"); fi
+    "${cmd[@]}" aide --config="$cfg" --init </dev/null >"$AIDE_INIT_LOG" 2>&1 &
     CURRENT_CHILD_PID=$!
-    wait "$CURRENT_CHILD_PID"
-    rc=$?
+    wait "$CURRENT_CHILD_PID" || rc=$?
     CURRENT_CHILD_PID=""
-
-    if (( rc == 124 )); then
-        return 124
-    fi
-    if (( rc != 0 )); then
-        return "$rc"
-    fi
-
-    if aide_baseline_exists; then
-        return 0
-    fi
-    if aide_promote_new_database >/dev/null 2>&1; then
-        return 0
-    fi
-
-    warn "First AIDE initialization finished without a usable baseline. Refreshing config and retrying once ..."
-    if ! aide_refresh_generated_config; then
-        return 1
-    fi
-    cfg="$(aide_runtime_config_path 2>/dev/null || true)"
-    [[ -n "$cfg" && -f "$cfg" ]] || return 1
-    rm -f /var/lib/aide/aide.db.new /var/lib/aide/aide.db.new.gz >/dev/null 2>&1 || true
-
-    if (( timeout_value > 0 )) && command -v timeout >/dev/null 2>&1; then
-        cmd=("${pre_cmd[@]}" timeout --foreground "$timeout_value" aide --config="$cfg" --init)
-    else
-        cmd=("${pre_cmd[@]}" aide --config="$cfg" --init)
-    fi
-
-    "${cmd[@]}" </dev/null >>"$AIDE_INIT_LOG" 2>&1 &
-    CURRENT_CHILD_PID=$!
-    wait "$CURRENT_CHILD_PID"
-    rc=$?
-    CURRENT_CHILD_PID=""
-
-    if (( rc == 124 )); then
-        return 124
-    fi
-    if (( rc != 0 )); then
-        return "$rc"
-    fi
-
-    if aide_baseline_exists; then
-        return 0
-    fi
-    if aide_promote_new_database >/dev/null 2>&1; then
-        return 0
-    fi
-
-    return 65
+    (( rc == 0 )) || return "$rc"
+    [[ -s $output ]] && aide_promote_new_database "$output" && aide_baseline_exists
 }
 
 print_security_log_summary() {
@@ -3025,8 +2748,8 @@ print_security_log_summary() {
     echo "  - Embedded Ausnahmen:     im Skript selbst"
     [[ -f "$AUDITD_RULES" || -f /var/log/audit/audit.log ]] && echo "  - Auditd-Rohlog:       /var/log/audit/audit.log"
     [[ -f "$AUDITD_RULES" ]] && echo "  - Auditd-Regeln:       $AUDITD_RULES"
-    [[ -f "$AIDE_CRON" || -f /var/log/aide-check.log ]] && echo "  - AIDE-Sammellog:      /var/log/aide-check.log"
-    [[ -f /var/log/aide-report-$(date +%Y%m%d).log ]] && echo "  - AIDE-Tagesreport:    /var/log/aide-report-$(date +%Y%m%d).log"
+    [[ -f "$AIDE_CRON" || -f /var/log/security-script/aide-status ]] && echo "  - AIDE-Sammellog:      /var/log/security-script/aide-status"
+    [[ -f /var/log/security-script/aide-report-$(date +%Y%m%d).log ]] && echo "  - AIDE-Tagesreport:    /var/log/security-script/aide-report-$(date +%Y%m%d).log"
     [[ -f "$AIDE_INIT_LOG" ]] && echo "  - AIDE-Init-Log:       $AIDE_INIT_LOG"
     echo
 }
@@ -3043,7 +2766,7 @@ show_log_file_tail() {
         warn "Log file not found: $file"
     fi
     echo
-    read -rp "$( [[ "$UI_LANG" == "de" ]] && echo 'Enter zum Fortfahren' || echo 'Press Enter to continue' )" _ </dev/tty
+    read_tty -rp "$( [[ "$UI_LANG" == "de" ]] && echo 'Enter zum Fortfahren' || echo 'Press Enter to continue' )" _
 }
 
 show_command_output_pagerless() {
@@ -3053,7 +2776,7 @@ show_command_output_pagerless() {
     echo "------------------------------------------------------------"
     "$@" 2>&1 || true
     echo
-    read -rp "$( [[ "$UI_LANG" == "de" ]] && echo 'Enter zum Fortfahren' || echo 'Press Enter to continue' )" _ </dev/tty
+    read_tty -rp "$( [[ "$UI_LANG" == "de" ]] && echo 'Enter zum Fortfahren' || echo 'Press Enter to continue' )" _
 }
 
 show_text_file() {
@@ -3068,7 +2791,7 @@ show_text_file() {
         warn "File not found: $file"
     fi
     echo
-    read -rp "$( [[ "$UI_LANG" == "de" ]] && echo 'Enter zum Fortfahren' || echo 'Press Enter to continue' )" _ </dev/tty
+    read_tty -rp "$( [[ "$UI_LANG" == "de" ]] && echo 'Enter zum Fortfahren' || echo 'Press Enter to continue' )" _
 }
 
 resolve_user_home_dir() {
@@ -3077,57 +2800,15 @@ resolve_user_home_dir() {
     getent passwd "$user_name" 2>/dev/null | awk -F: '{print $6}' | head -n 1
 }
 
-ensure_system_msmtp_config() {
-    local candidate user_home
-    [[ -r /etc/msmtprc ]] && { printf '%s\n' '/etc/msmtprc'; return 0; }
-
-    if [[ -n "${SUDO_USER:-}" ]]; then
-        user_home=$(resolve_user_home_dir "$SUDO_USER" || true)
-        candidate="${user_home}/.msmtprc"
-        if [[ -r "$candidate" ]]; then
-            if ask_yes_no "$( [[ "$UI_LANG" == "de" ]] && echo "/etc/msmtprc fehlt. Soll $candidate nach /etc/msmtprc kopiert und auf root:root / 600 gesetzt werden?" || echo "/etc/msmtprc is missing. Copy $candidate to /etc/msmtprc and set root:root / 600?" )" "y"; then
-                if $DRY_RUN; then
-                    dry_run_echo "cp '$candidate' '/etc/msmtprc' && chown root:root '/etc/msmtprc' && chmod 600 '/etc/msmtprc'"
-                    printf '%s\n' '/etc/msmtprc'
-                    return 0
-                fi
-                if cp "$candidate" /etc/msmtprc && chown root:root /etc/msmtprc && chmod 600 /etc/msmtprc; then
-                    log_change "MSMTP_CONFIG_INSTALLED:/etc/msmtprc"
-                    txlog "FILE_ADDED" "/etc/msmtprc"
-                    success "$( [[ "$UI_LANG" == "de" ]] && echo "Systemweite msmtp-Konfiguration erstellt: /etc/msmtprc" || echo "System-wide msmtp config created: /etc/msmtprc" )"
-                    printf '%s\n' '/etc/msmtprc'
-                    return 0
-                fi
-                warn "$( [[ "$UI_LANG" == "de" ]] && echo "Konnte /etc/msmtprc nicht erstellen." || echo "Could not create /etc/msmtprc." )"
-            fi
-        fi
-    fi
-    return 1
-}
-
 find_msmtp_config_file() {
-    local candidate
-    [[ -r /etc/msmtprc ]] && { printf '%s\n' '/etc/msmtprc'; return 0; }
-
-    if [[ -t 0 && -e /dev/tty ]]; then
-        ensure_system_msmtp_config >/dev/tty || true
-    else
-        ensure_system_msmtp_config >/dev/null 2>&1 || true
+    # Never execute commands in a user's msmtp configuration as root.
+    if [[ -f /etc/msmtprc && ! -L /etc/msmtprc && $(stat -c '%u:%a' /etc/msmtprc) == 0:600 ]]; then
+        printf '%s\n' /etc/msmtprc
+        return 0
     fi
-
-    [[ -r /etc/msmtprc ]] && { printf '%s\n' '/etc/msmtprc'; return 0; }
-    candidate="${HOME:-/root}/.msmtprc"
-    [[ -r "$candidate" ]] && { printf '%s\n' "$candidate"; return 0; }
-    [[ -r /root/.msmtprc ]] && { printf '%s\n' '/root/.msmtprc'; return 0; }
-    if [[ -n "${SUDO_USER:-}" ]]; then
-        local user_home
-        user_home=$(resolve_user_home_dir "$SUDO_USER" || true)
-        candidate="${user_home}/.msmtprc"
-        [[ -r "$candidate" ]] && { printf '%s\n' "$candidate"; return 0; }
-    fi
+    warn "$(ui 'Erforderlich' 'Required') /etc/msmtprc (root, 0600)" >&2
     return 1
 }
-
 extract_msmtp_from_address() {
     local config_file="$1"
     awk '/^[[:space:]]*from[[:space:]]+/ {print $2; exit}' "$config_file" 2>/dev/null
@@ -3136,7 +2817,7 @@ extract_msmtp_from_address() {
 prepare_msmtp_runtime_config() {
     local source_config="$1" runtime_config
     [[ -f "$source_config" ]] || return 1
-    ensure_governance_directories
+    ensure_governance_directories || return 1
     runtime_config=$(mktemp_tracked)
     awk '
         BEGIN { logfile_set=0 }
@@ -3186,13 +2867,13 @@ prompt_min_password() {
     local prompt="$1" confirm_prompt="$2"
     local pw1 pw2
     while true; do
-        IFS= read -r -s -p "$prompt" pw1 </dev/tty
+        read_tty -r -s -p "$prompt" pw1
         printf '\n' > /dev/tty
-        [[ -n "$pw1" ]] || { warn "Password must not be empty."; continue; }
-        [[ ${#pw1} -ge 8 ]] || { warn "Password must be at least 8 characters long."; continue; }
-        IFS= read -r -s -p "$confirm_prompt" pw2 </dev/tty
+        [[ -n "$pw1" ]] || { warn "Password must not be empty." >&2; continue; }
+        [[ ${#pw1} -ge 8 ]] || { warn "Password must be at least 8 characters long." >&2; continue; }
+        read_tty -r -s -p "$confirm_prompt" pw2
         printf '\n' > /dev/tty
-        [[ "$pw1" == "$pw2" ]] || { warn "Passwords do not match."; continue; }
+        [[ "$pw1" == "$pw2" ]] || { warn "Passwords do not match." >&2; continue; }
         printf '%s\n' "$pw1"
         return 0
     done
@@ -3212,8 +2893,7 @@ verify_protected_pdf_password() {
     [[ -f "$pdf_file" ]] || return 1
     pwfile=$(mktemp_tracked)
     tmpout=$(mktemp_tracked)
-    printf '%s
-' "$password" > "$pwfile"
+    printf '%s\n' "$password" > "$pwfile"
     rm -f "$tmpout" 2>/dev/null || true
     if [[ -n "$verify_log" ]]; then
         qpdf "$pdf_file" --password-file="$pwfile" --warning-exit-0 --decrypt "$tmpout" >> "$verify_log" 2>&1 || rc=$?
@@ -3228,7 +2908,7 @@ verify_protected_pdf_password() {
 generate_formatted_compliance_pdf() {
     local input_tsv="$1" output_pdf="$2"
     [[ -f "$input_tsv" ]] || { warn "Compliance TSV not found: $input_tsv"; return 1; }
-    ensure_governance_directories
+    ensure_governance_directories || return 1
     mkdir -p "$(dirname "$output_pdf")" 2>/dev/null || true
     python3 - "$input_tsv" "$output_pdf" "$SCRIPT_VERSION" "$(hostname -f 2>/dev/null || hostname)" "$(date '+%Y-%m-%d %H:%M:%S')" <<'PY'
 import csv
@@ -3372,11 +3052,12 @@ encrypt_pdf_with_password() {
     local input_pdf="$1" output_pdf="$2" password="$3"
     local owner_password qpdf_log qpdf_version
     [[ -f "$input_pdf" ]] || { warn "Input PDF not found: $input_pdf"; return 1; }
+    [[ $password != *[$'\r\n']* ]] || return 1
     [[ ${#password} -ge 8 ]] || { warn "Password must be at least 8 characters long."; return 1; }
     ensure_pdf_encryption_dependencies || return 1
     owner_password=$(generate_random_owner_password)
     [[ -n "$owner_password" ]] || { warn "Could not generate random PDF owner password."; return 1; }
-    ensure_governance_directories
+    ensure_governance_directories || return 1
     qpdf_log="${GOVERNANCE_REPORT_DIR}/qpdf_encrypt.log"
     rm -f "$output_pdf" 2>/dev/null || true
     qpdf_version=$(qpdf --version 2>/dev/null | head -n 1 || true)
@@ -3390,7 +3071,8 @@ encrypt_pdf_with_password() {
         printf 'qpdf_version=%s
 ' "${qpdf_version:-unknown}"
     } > "$qpdf_log"
-    if ! qpdf --encrypt "$password" "$owner_password" 256 -- "$input_pdf" "$output_pdf" >> "$qpdf_log" 2>&1; then
+    if ! printf '%s\n' --encrypt "$password" "$owner_password" 256 -- "$input_pdf" "$output_pdf" |
+        qpdf @- >> "$qpdf_log" 2>&1; then
         rm -f "$output_pdf" 2>/dev/null || true
         warn "qpdf encryption command failed."
         warn "See: $qpdf_log"
@@ -3476,7 +3158,7 @@ generate_compliance_report_from_live_state() {
     local tmp_output
     tmp_output=$(mktemp_tracked)
 
-    ensure_governance_directories
+    ensure_governance_directories || return 1
     ASSESS_ONLY=false
     VERIFY_AFTER_HARDENING=false
     DRY_RUN=false
@@ -3490,21 +3172,22 @@ generate_compliance_report_from_live_state() {
         DRY_RUN="$old_dry"
         return 1
     fi
-    write_compliance_report
+    local rc=0
+    write_compliance_report || rc=1
     ASSESS_ONLY="$old_assess"
     VERIFY_AFTER_HARDENING="$old_verify"
     DRY_RUN="$old_dry"
-    return 0
+    return "$rc"
 }
 
 handle_compliance_report_menu() {
-    local recipient subject pdf_password body_text answer
+    local recipient="" subject pdf_password body_text
     local pdf_generated=false protected_pdf_generated=false
 
     info "$( [[ "$UI_LANG" == "de" ]] && echo 'Erzeuge frischen Compliance-Report aus dem aktuellen Systemzustand ...' || echo 'Generating a fresh compliance report from the current system state ...' )"
     if ! generate_compliance_report_from_live_state; then
         warn "$( [[ "$UI_LANG" == "de" ]] && echo 'Compliance-Report konnte nicht erzeugt werden.' || echo 'Could not generate compliance report.' )"
-        read -rp "$( [[ "$UI_LANG" == "de" ]] && echo 'Enter zum Fortfahren' || echo 'Press Enter to continue' )" _ </dev/tty
+        read_tty -rp "$( [[ "$UI_LANG" == "de" ]] && echo 'Enter zum Fortfahren' || echo 'Press Enter to continue' )" _
         return 1
     fi
 
@@ -3528,9 +3211,9 @@ handle_compliance_report_menu() {
         warn "$( [[ "$UI_LANG" == "de" ]] && echo 'Kein PDF-Report verfügbar. Versanddialog wird übersprungen.' || echo 'No PDF report is available. The mail delivery dialog is skipped.' )"
     else
         if [[ "$UI_LANG" == "de" ]]; then
-            read -rp "E-Mail-Adresse für Versand eingeben (Enter = kein Versand): " recipient </dev/tty
+            read_tty -rp "E-Mail-Adresse für Versand eingeben (Enter = kein Versand): " recipient
         else
-            read -rp "Enter recipient email address to send the report (Enter = no mail delivery): " recipient </dev/tty
+            read_tty -rp "Enter recipient email address to send the report (Enter = no mail delivery): " recipient
         fi
     fi
 
@@ -3543,9 +3226,9 @@ handle_compliance_report_menu() {
                 warn "$( [[ "$UI_LANG" == "de" ]] && echo 'Kein PDF verfügbar. Versand wird aus Sicherheitsgründen abgebrochen.' || echo 'No PDF available. Sending is aborted for security reasons.' )"
             else
                 if [[ "$UI_LANG" == "de" ]]; then
-                    pdf_password=$(prompt_min_password "PDF-Passwort (mindestens 8 Zeichen): " "PDF-Passwort bestätigen: ")
+                    pdf_password=$(prompt_min_password "PDF-Passwort (mindestens 8 Zeichen): " "PDF-Passwort bestätigen: ") || return 1
                 else
-                    pdf_password=$(prompt_min_password "PDF password (minimum 8 characters): " "Confirm PDF password: ")
+                    pdf_password=$(prompt_min_password "PDF password (minimum 8 characters): " "Confirm PDF password: ") || return 1
                 fi
                 if [[ -n "$pdf_password" ]]; then
                     if encrypt_pdf_with_password "$COMPLIANCE_REPORT_PDF" "$COMPLIANCE_REPORT_PDF_PROTECTED" "$pdf_password"; then
@@ -3579,26 +3262,15 @@ The attached PDF is password-protected. Share the password via a separate commun
     $pdf_generated && echo "  - PDF: $COMPLIANCE_REPORT_PDF"
     $protected_pdf_generated && echo "  - PDF (protected): $COMPLIANCE_REPORT_PDF_PROTECTED"
 
-    if [[ "$UI_LANG" == "de" ]]; then
-        printf '%s' "Rohdaten-TSV jetzt anzeigen? [y/N]: " >/dev/tty
-    else
-        printf '%s' "Show raw TSV now? [y/N]: " >/dev/tty
+    if ask_yes_no "$(ui 'Rohdaten als TSV anzeigen?' 'Show raw TSV?')" n; then
+        show_text_file "Compliance Report (TSV)" "$COMPLIANCE_REPORT"
     fi
-    read -r answer </dev/tty
-
-    case "$answer" in
-        y|Y|yes|YES|j|J)
-            show_text_file "Compliance Report (TSV)" "$COMPLIANCE_REPORT"
-            ;;
-        *)
-            ;;
-    esac
 }
 
 view_logs_menu() {
     local selection latest_aide_report prompt
     while true; do
-        ensure_governance_files
+        ensure_governance_files || return 1
         echo
         echo -e "${C_BOLD}${C_CYAN}$( [[ "$UI_LANG" == "de" ]] && echo 'Logs / Reports' || echo 'Logs / reports' )${C_RESET}"
         echo "  1) $( [[ "$UI_LANG" == "de" ]] && echo 'Security-Log-Übersicht' || echo 'Security log summary' )"
@@ -3620,12 +3292,12 @@ view_logs_menu() {
         echo "  0) $( [[ "$UI_LANG" == "de" ]] && echo 'Zurück' || echo 'Back' )"
         echo
         prompt=$( [[ "$UI_LANG" == "de" ]] && echo 'Auswahl [0-16]: ' || echo 'Selection [0-16]: ' )
-        read -rp "$prompt" selection </dev/tty
+        read_tty -rp "$prompt" selection
         case "$selection" in
-            1) print_security_log_summary; read -rp "$( [[ "$UI_LANG" == "de" ]] && echo 'Enter zum Fortfahren' || echo 'Press Enter to continue' )" _ </dev/tty ;;
+            1) print_security_log_summary; read_tty -rp "$( [[ "$UI_LANG" == "de" ]] && echo 'Enter zum Fortfahren' || echo 'Press Enter to continue' )" _ ;;
             2) show_log_file_tail "AIDE Init Log" "$AIDE_INIT_LOG" 120 ;;
-            3) show_log_file_tail "AIDE Check Log" "/var/log/aide-check.log" 120 ;;
-            4) latest_aide_report=$(ls -1t /var/log/aide-report-*.log 2>/dev/null | head -n 1 || true); [[ -n "$latest_aide_report" ]] && show_log_file_tail "Latest AIDE Report" "$latest_aide_report" 120 || { warn "No AIDE report found."; read -rp "$( [[ "$UI_LANG" == "de" ]] && echo 'Enter zum Fortfahren' || echo 'Press Enter to continue' )" _ </dev/tty; } ;;
+            3) show_log_file_tail "AIDE Check Log" "/var/log/security-script/aide-status" 120 ;;
+            4) latest_aide_report=$(ls -1t /var/log/security-script/aide-report-*.log 2>/dev/null | head -n 1 || true); [[ -n "$latest_aide_report" ]] && show_log_file_tail "Latest AIDE Report" "$latest_aide_report" 120 || { warn "No AIDE report found."; read_tty -rp "$( [[ "$UI_LANG" == "de" ]] && echo 'Enter zum Fortfahren' || echo 'Press Enter to continue' )" _; } ;;
             5) show_command_output_pagerless "Fail2ban Journal" journalctl -u fail2ban -n 120 --no-pager ;;
             6) show_command_output_pagerless "Fail2ban Status" bash -lc 'fail2ban-client status 2>/dev/null; echo; fail2ban-client status sshd 2>/dev/null || true' ;;
             7) show_command_output_pagerless "auditd Journal" journalctl -u auditd -n 120 --no-pager ;;
@@ -3644,143 +3316,6 @@ view_logs_menu() {
     done
 }
 
-was_package_installed_by_script() {
-    local pkg="$1"
-    [[ -f "$TRANSACTION_LOG" ]] || return 1
-    grep -qF "|PKG_INSTALLED|$pkg" "$TRANSACTION_LOG"
-}
-
-remove_packages_if_recorded() {
-    local pkg
-    for pkg in "$@"; do
-        was_package_installed_by_script "$pkg" || continue
-        is_package_installed "$pkg" || continue
-        info "Removing package recorded by script: $pkg"
-        apt-get remove -y "$pkg" >/dev/null 2>&1 \
-            && success "  ✔ Package removed: $pkg" \
-            || warn "  Could not remove package: $pkg"
-    done
-}
-
-remove_packages_if_present() {
-    local pkg
-    for pkg in "$@"; do
-        is_package_installed "$pkg" || continue
-        info "Removing installed package: $pkg"
-        apt-get remove -y "$pkg" >/dev/null 2>&1             && success "  ✔ Package removed: $pkg"             || warn "  Could not remove package: $pkg"
-    done
-}
-
-component_is_removable() {
-    local target="$1"
-    case "$target" in
-        ssh_baseline)
-            ssh_dropin_has_any_key AllowAgentForwarding AllowTcpForwarding ChallengeResponseAuthentication KbdInteractiveAuthentication ClientAliveCountMax ClientAliveInterval LoginGraceTime MaxAuthTries MaxSessions PasswordAuthentication PermitRootLogin PermitUserEnvironment PrintLastLog UsePAM X11Forwarding && return 0
-            return 1 ;;
-        ssh_crypto)
-            ssh_dropin_has_any_key MACs Ciphers KexAlgorithms HostKeyAlgorithms PubkeyAcceptedAlgorithms && return 0
-            return 1 ;;
-        ssh_google_2fa|google_2fa|ssh_2fa)
-            [[ -f "/etc/pam.d/sshd" ]] && grep -Eq '^[[:space:]]*auth[[:space:]].*pam_google_authenticator\.so\b' /etc/pam.d/sshd 2>/dev/null && return 0
-            is_package_installed "libpam-google-authenticator" && return 0
-            find /root /home -maxdepth 2 -name .google_authenticator -type f 2>/dev/null | grep -q . && return 0
-            [[ "$(get_effective_sshd_config "AuthenticationMethods")" == *keyboard-interactive* ]] && return 0
-            return 1 ;;
-        ssh|ssh_hardening)
-            component_is_removable ssh_baseline && return 0
-            component_is_removable ssh_crypto && return 0
-            return 1 ;;
-        banners|banner)
-            [[ -f "${BANNER_FILE}${BACKUP_SUFFIX}" ]] && return 0
-            [[ -f "${MOTD_FILE}${BACKUP_SUFFIX}" ]] && return 0
-            [[ -f "$BANNER_FILE" ]] && ([[ -s "$BANNER_FILE" ]] || grep -q "AUTHORIZED ACCESS ONLY" "$BANNER_FILE" 2>/dev/null) && return 0
-            [[ -f "$MOTD_FILE" ]] && ([[ -s "$MOTD_FILE" ]] || grep -q "AUTHORIZED ACCESS ONLY" "$MOTD_FILE" 2>/dev/null) && return 0
-            [[ -f /etc/ssh/sshd_config ]] && grep -qiE "^\s*Banner\s+$BANNER_FILE(\s|$)" /etc/ssh/sshd_config && return 0
-            return 1 ;;
-        auditd|audit)
-            [[ -f "${AUDITD_RULES}${BACKUP_SUFFIX}" || -f "$AUDITD_RULES" ]] && return 0
-            is_package_installed "auditd" && return 0
-            is_package_installed "audispd-plugins" && return 0
-            return 1 ;;
-        aide)
-            [[ -f "${AIDE_CRON}${BACKUP_SUFFIX}" || -f "$AIDE_CRON" ]] && return 0
-            [[ -f "${AIDE_LOCAL_EXCLUDES}${BACKUP_SUFFIX}" || -f "$AIDE_LOCAL_EXCLUDES" ]] && return 0
-            [[ -f /var/lib/aide/aide.db || -f /var/lib/aide/aide.db.new || -f /var/lib/aide/aide.db.gz || -f /var/lib/aide/aide.conf.autogenerated ]] && return 0
-            is_package_installed "aide-common" && return 0
-            is_package_installed "aide" && return 0
-            return 1 ;;
-        pam|pam_hardening)
-            [[ -f "${PWQUALITY_CONF}${BACKUP_SUFFIX}" || -f "${FAILLOCK_CONF}${BACKUP_SUFFIX}" ]] && return 0
-            [[ -f "$FAILLOCK_CONF" ]] && grep -qE '^\s*(deny|unlock_time|even_deny_root)\s*=' "$FAILLOCK_CONF" 2>/dev/null && return 0
-            [[ -f "$TRANSACTION_LOG" ]] && grep -q "|ROOT_LOCKED|" "$TRANSACTION_LOG" && return 0
-            return 1 ;;
-        login_umask|umask|system_umask)
-            [[ -f "${LOGIN_DEFS_FILE}${BACKUP_SUFFIX}" || -f "${PROFILE_UMASK_FILE}${BACKUP_SUFFIX}" ]] && return 0
-            [[ -f "$PROFILE_UMASK_FILE" ]] && return 0
-            [[ -f "$LOGIN_DEFS_FILE" ]] && awk '$1 == "UMASK" {print $2}' "$LOGIN_DEFS_FILE" 2>/dev/null | tail -n 1 | grep -qxE '0?27|0?77' && return 0
-            return 1 ;;
-        suid_sgid|suidsgid)
-            [[ -f "$SUID_SGID_AUDIT_SCRIPT" || -f "$SUID_SGID_AUDIT_BASELINE" || -f "$SUID_SGID_AUDIT_CRON" || -f "$SUID_SGID_AUDIT_REPORT" ]] && return 0
-            return 1 ;;
-        sysctl)
-            [[ -f "${SYSCTL_CONFIG_FILE}${BACKUP_SUFFIX}" || -f "$SYSCTL_CONFIG_FILE" ]] && return 0
-            return 1 ;;
-        journald)
-            [[ -f "/etc/systemd/journald.conf${BACKUP_SUFFIX}" ]] && return 0
-            [[ -f /etc/systemd/journald.conf ]] && grep -qE '^\s*SystemMaxUse=' /etc/systemd/journald.conf 2>/dev/null && return 0
-            return 1 ;;
-        sudoers|sudoers_tty)
-            [[ -f "${SUDOERS_TTY_FILE}${BACKUP_SUFFIX}" || -f "$SUDOERS_TTY_FILE" ]] && return 0
-            sudoers_has_tty_tickets && [[ -f "$SUDOERS_TTY_FILE" ]] && return 0
-            return 1 ;;
-        modules|module_blacklist)
-            [[ -f "${MODPROBE_BLACKLIST}${BACKUP_SUFFIX}" || -f "$MODPROBE_BLACKLIST" ]] && return 0
-            return 1 ;;
-        fail2ban)
-            [[ -f "/etc/fail2ban/jail.local${BACKUP_SUFFIX}" || -f "/etc/fail2ban/jail.local" ]] && return 0
-            is_package_installed "fail2ban" && return 0
-            return 1 ;;
-        unattended_upgrades)
-            [[ -f "/etc/apt/apt.conf.d/20auto-upgrades${BACKUP_SUFFIX}" || -f "/etc/apt/apt.conf.d/50unattended-upgrades${BACKUP_SUFFIX}" ]] && return 0
-            is_package_installed "unattended-upgrades" && return 0
-            return 1 ;;
-        clamav)
-            is_package_installed "clamav" && return 0
-            is_package_installed "clamav-daemon" && return 0
-            is_package_installed "clamav-freshclam" && return 0
-            return 1 ;;
-        ufw)
-            is_package_installed "ufw" && return 0
-            return 1 ;;
-        *)
-            return 1 ;;
-    esac
-}
-
-component_menu_description() {
-    local target="$1"
-    case "$target" in
-        ssh_baseline) echo "SSH-Basishärtung (Forwarding, Timeouts, Sessions, Root/Passwort)" ;;
-        ssh_crypto) echo "SSH-Crypto-Policy (MACs / Ciphers / KEX)" ;;
-        ssh_google_2fa|google_2fa|ssh_2fa) echo "SSH Google 2FA (PAM / keyboard-interactive / Benutzer-Secret)" ;;
-        ssh|ssh_hardening) echo "SSH-Hardening / SSH-Crypto-Policy" ;;
-        banners|banner) echo "Login-Banner / MOTD / SSH-Banner" ;;
-        auditd|audit) echo "auditd Regeln und ggf. Paket" ;;
-        aide) echo "AIDE Cronjob / Baseline / ggf. Paket" ;;
-        pam|pam_hardening) echo "PAM pwquality / faillock / Root-Unlock" ;;
-        login_umask|umask|system_umask) echo "Interaktive Login-UMASK" ;;
-        suid_sgid|suidsgid) echo "SUID/SGID Baseline / Daily Audit" ;;
-        sysctl) echo "Security Sysctl-Konfiguration" ;;
-        journald) echo "Journald Log-Limit-Konfiguration" ;;
-        sudoers|sudoers_tty) echo "sudoers TTY-/Ticket-Konfiguration" ;;
-        modules|module_blacklist) echo "Kernel-Modul-Blacklist" ;;
-        fail2ban) echo "Fail2ban Paket / jail.local" ;;
-        unattended_upgrades) echo "Unattended-Upgrades Paket / APT-Konfiguration" ;;
-        clamav) echo "ClamAV Paket / Dienste" ;;
-        ufw) echo "UFW Paket / aktive Firewall" ;;
-        *) echo "Unbekannt" ;;
-    esac
-}
 
 ssh_dropin_path_in_use() {
     if [[ -f "$SSHD_HARDENING_DROPIN" ]]; then
@@ -3792,17 +3327,6 @@ ssh_dropin_path_in_use() {
     fi
 }
 
-ssh_dropin_has_any_key() {
-    local file key
-    file=$(ssh_dropin_path_in_use)
-    [[ -f "$file" ]] || return 1
-    for key in "$@"; do
-        grep -qE "^\s*${key}\b" "$file" 2>/dev/null && return 0
-    done
-    return 1
-}
-
-
 section_check_is_red() {
     local check_id="$1"
     local entry raw
@@ -3812,726 +3336,372 @@ section_check_is_red() {
     [[ "$(normalize_matrix_status "$raw")" == "RED" ]]
 }
 
+section_name() {
+    case $1 in
+        configure_ssh_key_and_users) echo ssh_key ;;
+        configure_unattended_upgrades) echo upgrades ;;
+        configure_google_2fa) echo 2fa ;;
+        configure_sudoers_tty) echo sudoers ;;
+        configure_suid_sgid_inventory) echo suid_sgid ;;
+        configure_apparmor_enforce) echo apparmor ;;
+        configure_filesystem_hardening) echo fstab ;;
+        configure_module_blacklist) echo modules ;;
+        configure_core_dumps) echo coredumps ;;
+        configure_pam_hardening) echo pam ;;
+        configure_login_banners) echo banners ;;
+        *) echo "${1#configure_}" ;;
+    esac
+}
+section_label() {
+    local name text
+    name=$(section_name "$1")
+    case $name in
+        ssh_key) text=$(ui 'Öffentlichen SSH-Schlüssel hinzufügen' 'Add SSH public key') ;;
+        upgrades) text=$(ui 'Automatische Sicherheitsupdates' 'Automatic security updates') ;;
+        msmtp) text=$(ui 'E-Mail-Versand mit msmtp' 'Mail delivery with msmtp') ;;
+        ssh_hardening) text=$(ui 'SSH-Zugang und Weiterleitungen' 'SSH login and forwarding') ;;
+        2fa) text=$(ui 'SSH mit Einmalcode absichern' 'SSH with one-time codes') ;;
+        fail2ban) text=$(ui 'Fehlanmeldungen bei SSH mit Fail2ban sperren' 'Block failed SSH logins with Fail2ban') ;;
+        sshguard) text=SSHGuard ;;
+        ufw) text=$(ui 'UFW und erreichbare Dienste' 'UFW and reachable services') ;;
+        journald) text=$(ui 'Größe des Systemjournals begrenzen' 'Limit system journal size') ;;
+        clamav) text=$(ui 'Virenscanner ClamAV' 'ClamAV antivirus') ;;
+        sysctl) text=$(ui 'Kernel- und Netzwerkparameter' 'Kernel and network settings') ;;
+        sudoers) text=$(ui 'sudo-Bestätigung pro Terminal' 'Separate sudo tickets per terminal') ;;
+        login_umask) text=$(ui 'Rechte neuer Dateien bei Anmeldung und für ausgewählte Dienste' 'File permissions for logins and selected services') ;;
+        suid_sgid) text=$(ui 'Täglicher SUID/SGID-Vergleich' 'Daily SUID/SGID inventory') ;;
+        auditd) text=$(ui 'Sicherheitsereignisse mit auditd protokollieren' 'Log security events with auditd') ;;
+        aide) text=$(ui 'Dateiänderungen mit AIDE überwachen' 'Monitor file changes with AIDE') ;;
+        apparmor) text=$(ui 'AppArmor-Profile erzwingen' 'Enforce AppArmor profiles') ;;
+        fstab) text=$(ui 'Mount-Optionen für temporäre Dateisysteme' 'Mount options for temporary filesystems') ;;
+        modules) text=$(ui 'Ungenutzte Kernelmodule sperren' 'Block unused kernel modules') ;;
+        coredumps) text=$(ui 'Speicherabbilder einschränken' 'Restrict core dumps') ;;
+        pam) text=$(ui 'PAM und Passwortrichtlinien' 'PAM and password policy') ;;
+        banners) text=$(ui 'SSH-Anmeldehinweis' 'SSH login banner') ;;
+        *) text=$name ;;
+    esac
+    printf '%s  [%s]' "$text" "$name"
+}
 section_has_pending_findings() {
-    local func="$1"
-    case "$func" in
-        configure_unattended_upgrades)  section_check_is_red "UNATTENDED_UPGRADES" ;;
-        configure_ssh_hardening)        section_check_is_red "SSH_ROOT_LOGIN" || section_check_is_red "SSH_PASSWORD_AUTH" || section_check_is_red "SSH_X11" || section_check_is_red "SSH_AGENT_FWD" || section_check_is_red "SSH_TCP_FWD" || section_check_is_red "SSH_GRACE_TIME" || section_check_is_red "SSH_MAX_AUTH" || section_check_is_red "SSH_CRYPTO_POLICY" ;;
-        configure_fail2ban)             section_check_is_red "FAIL2BAN" ;;
-        configure_ufw)                  section_check_is_red "UFW_ACTIVE" ;;
-        configure_clamav)               section_check_is_red "CLAMAV" ;;
-        configure_sysctl)               section_check_is_red "SYSCTL" ;;
-        configure_sudoers_tty)          section_check_is_red "SUDOERS_TTY" ;;
-        configure_login_umask)          section_check_is_red "LOGIN_UMASK" ;;
-        configure_suid_sgid_inventory)  section_check_is_red "SUID_SGID_BASELINE" ;;
-        configure_auditd)               section_check_is_red "AUDITD" || section_check_is_red "AUDITD_EXTENDED" ;;
-        configure_aide)                 section_check_is_red "AIDE" ;;
-        configure_apparmor_enforce)     section_check_is_red "APPARMOR" ;;
-        configure_filesystem_hardening) section_check_is_red "FSTAB_HARDENING" ;;
-        configure_module_blacklist)     section_check_is_red "MODULE_BLACKLIST" ;;
-        configure_core_dumps)           section_check_is_red "CORE_DUMPS" ;;
-        configure_pam_hardening)        section_check_is_red "PAM_PWQUALITY" || section_check_is_red "PAM_FAILLOCK" ;;
-        configure_login_banners)        section_check_is_red "LOGIN_BANNER" ;;
+    local check
+    for check in $(get_section_related_checks "$1"); do
+        if ! check_read_only "$check" && section_check_is_red "$check"; then return 0; fi
+    done
+    return 1
+}
+should_execute_section_in_current_mode() {
+    local name
+    name=$(section_name "$1")
+    if is_section_skipped "$name"; then return 1; fi
+    if $INTERACTIVE_STEP_MODE; then return 0; fi
+    if $AUTO_MODE; then
+        case $name in
+            ssh_hardening|pam|banners|fstab|modules) return 1 ;;
+            apparmor) [[ ${AUTO_APPARMOR_ENFORCE:-false} == true ]] || return 1 ;;
+            ufw) [[ ${AUTO_UFW_ENABLE:-false} == true ]] || return 1 ;;
+        esac
+    fi
+    case $name in ssh_key|2fa|msmtp|sshguard) return 1 ;; esac
+    section_has_pending_findings "$1"
+}
+select_sections() {
+    local i=0 selection n
+    local -a choices=("$@") indexes
+    SELECTED_SECTIONS=()
+    for n in "$@"; do (( ++i )); printf '%3d  %s\n' "$i" "$(section_label "$n")"; done
+    read_tty -rp "$(ui 'Nummern mit Komma trennen, Enter bricht ab' 'Comma-separated numbers, Enter cancels') " selection
+    [[ -n $selection ]] || return 0
+    IFS=, read -ra indexes <<< "$selection"
+    for n in "${indexes[@]}"; do
+        n=${n//[[:space:]]/}
+        if [[ ! $n =~ ^[1-9][0-9]?$ ]] || (( n > i )); then
+            error "$(ui 'Ungültige Abschnittsnummer' 'Invalid section number') $n"
+            return 1
+        fi
+        [[ " ${SELECTED_SECTIONS[*]} " == *" ${choices[n-1]} "* ]] || SELECTED_SECTIONS+=("${choices[n-1]}")
+    done
+}
+
+# Restore an exact journal entry or refuse. No suffix search, blanket purge,
+# PAM profile reset or guessed package ownership is safe on an existing host.
+tx_select_run() {
+    local root id="${ROLLBACK_ID:-}" dir latest=""
+    root=$(tx_root)
+    [[ -z "$id" || "$id" =~ ^run-[0-9]{8}T[0-9]{15}-[a-zA-Z0-9]{8}$ ]] || return 1
+    for dir in "$root"/run-*; do
+        [[ -d "$dir" ]] || continue
+        tx_secure_dir "$dir" || return 1
+        [[ -z "$id" || "$dir" == "$root/$id" ]] || continue
+        [[ ! -e "$dir/complete" ]] || continue
+        if [[ ! -f "$dir/changes" ]]; then
+            error "$(ui 'Unvollständige Transaktion, manuell prüfen' 'Incomplete transaction, review manually') $dir"
+            return 1
+        fi
+        [[ -s "$dir/changes" ]] && latest="$dir"
+    done
+    [[ -n "$latest" ]] || { error "$(ui 'Kein passender offener Lauf.' 'No matching pending transaction.')"; return 1; }
+    TX_DIR="$latest"
+    [[ -f "$TX_DIR/digest" && "$(<"$TX_DIR/digest")" == "$(sha256sum < "$TX_DIR/changes")" ]] || return 1
+    info "$(ui 'Ausgewählter Lauf' 'Selected run') ${TX_DIR##*/}"
+}
+
+tx_service_restore() {
+    local unit="$1" expected="$2" current active enabled
+    current=$(tx_service_state "$unit") || return 1
+    active="${expected%%:*}"
+    enabled="${expected#*:}"
+    if [[ "${current#*:}" != "$enabled" ]]; then
+        case "$enabled" in
+            enabled) systemctl enable "$unit" || return 1 ;;
+            disabled) systemctl disable "$unit" || return 1 ;;
+            *) return 1 ;;
+        esac
+    fi
+    if [[ "${current%%:*}" != "$active" ]]; then
+        case "$active" in
+            active) systemctl start "$unit" ;;
+            inactive) systemctl stop "$unit" ;;
+            *) return 1 ;;
+        esac || {
+            # Avoid leaving a partially changed boot policy if start/stop fails.
+            if [[ "${current#*:}" != "$enabled" ]]; then
+                case "${current#*:}" in
+                    enabled) systemctl enable "$unit" ;;
+                    disabled) systemctl disable "$unit" ;;
+                esac
+            fi
+            return 1
+        }
+    fi
+    [[ "$(tx_service_state "$unit")" == "$expected" ]]
+}
+
+tx_choose_components() {
+    local raw="$1" part id component kind key before after index=0
+    local -a available=() requested=()
+    while IFS=$'\t' read -r id component kind key before after; do
+        [[ -e "$TX_DIR/$id.done" || "$component" == shared ]] && continue
+        [[ " ${available[*]} " == *" $component "* ]] || available+=("$component")
+    done < "$TX_DIR/changes"
+    if [[ -z "$raw" || "$raw" == menu || "$raw" == __MENU__ ]]; then
+        [[ -t 0 ]] || return 1
+        for part in "${available[@]}"; do
+            index=$((index+1))
+            printf '  %2d) %s\n' "$index" "$part"
+        done
+        read_tty -rp "$(ui 'Nummern mit Komma trennen, Enter bricht ab' 'Comma-separated numbers, Enter cancels') > " raw || return 1
+        [[ -n "$raw" ]] || return 2
+        [[ "$raw" =~ ^[0-9,[:space:]]+$ ]] || return 1
+        IFS=',' read -r -a requested <<< "${raw// /}"
+        raw=""
+        for index in "${requested[@]}"; do
+            [[ "$index" =~ ^[1-9][0-9]?$ ]] && (( index <= ${#available[@]} )) || return 1
+            raw+="${raw:+,}${available[index-1]}"
+        done
+    fi
+    IFS=',' read -r -a requested <<< "${raw// /}"
+    [[ ${#requested[@]} -gt 0 ]] || return 1
+    for part in "${requested[@]}"; do
+        case "$part" in
+            ssh_hardening) part=ssh ;;
+            google_2fa|ssh_2fa) part=ssh_google_2fa ;;
+            banner) part=banners ;;
+            audit) part=auditd ;;
+            pam_hardening) part=pam ;;
+            umask|system_umask) part=login_umask ;;
+            suidsgid) part=suid_sgid ;;
+            sudoers_tty) part=sudoers ;;
+            module_blacklist) part=modules ;;
+        esac
+        if [[ ! "$part" =~ ^[a-z0-9_]+$ || " ${available[*]} " != *" $part "* ]]; then
+            error "$(ui 'Keine getrennt rücksetzbare Änderung' 'No independently reversible change') $part"
+            return 1
+        fi
+        selected+=("$part")
+    done
+}
+
+tx_validate_entry() {
+    local id="$1" kind="$2" key="$3" before="$4" after="$5" current
+    [[ "$id" =~ ^[a-f0-9]{64}$ && -n "$before" && -n "$after" && "$after" != unknown ]] || return 1
+    case "$kind" in
+        file)
+            if [[ "$before" != absent ]]; then
+                [[ "$(tx_fingerprint "$TX_DIR/$id.copy")" == "$before" ]] || return 1
+            fi ;;
+        service)
+            [[ "$key" =~ ^[a-zA-Z0-9][a-zA-Z0-9@._-]*$ ]] || return 1
+            [[ "${before%%:*}" == "${after%%:*}" || "${before%%:*}" =~ ^(active|inactive)$ ]] || return 1
+            [[ "${before#*:}" == "${after#*:}" || "${before#*:}" =~ ^(enabled|disabled)$ ]] || return 1 ;;
+        sysctl) [[ "$key" =~ ^[a-zA-Z0-9_][a-zA-Z0-9._-]*$ ]] || return 1 ;;
+        ufw) [[ "$before" == inactive && "$after" == active ]] || return 1 ;;
+        package|manual) return 0 ;;
+        *) return 1 ;;
+    esac
+    current=$(tx_state "$kind" "$key") || return 1
+    [[ "$current" == "$after" || "$current" == "$before" ]]
+}
+
+tx_apply_entry() {
+    local id="$1" kind="$2" key="$3" before="$4"
+    case "$kind" in
+        file) tx_restore_file "$key" "$id" "$before" ;;
+        service) tx_service_restore "$key" "$before" ;;
+        sysctl) sysctl -w "$key=$before" >/dev/null && [[ "$(tx_state sysctl "$key")" == "$before" ]] ;;
+        ufw) [[ "$(tx_state ufw ufw)" == inactive ]] || { ufw --force disable && [[ "$(tx_state ufw ufw)" == inactive ]]; } ;;
         *) return 1 ;;
     esac
 }
 
-should_execute_section_in_current_mode() {
-    local func="$1"
-    if $INTERACTIVE_STEP_MODE && ! $EXPERT_PROFILE_MODE; then
-        return 0
-    fi
-    if $INTERACTIVE_RECOMMENDED_MODE || $EXPERT_PROFILE_MODE || $AUTO_MODE; then
-        section_has_pending_findings "$func"
-        return $?
-    fi
-    return 0
-}
-
-count_targeted_pending_sections() {
-    local func count=0
-    for func in "$@"; do
-        if should_execute_section_in_current_mode "$func"; then
-            count=$((count+1))
-        fi
-    done
-    echo "$count"
-}
-
-interactive_selective_removal_menu() {
-    local -a candidate_targets=(ssh_baseline ssh_crypto ssh_google_2fa banners pam login_umask suid_sgid sysctl journald sudoers modules auditd aide fail2ban unattended_upgrades clamav ufw)
-    local -a visible_targets=()
-    local -a hidden_targets=()
-    local -a selected_flags=()
-    local target input part idx marker csv=""
-
-    SELECTIVE_MENU_RESULT=""
-
-    for target in "${candidate_targets[@]}"; do
-        if component_is_removable "$target"; then
-            visible_targets+=("$target")
-            selected_flags+=("false")
-        else
-            hidden_targets+=("$target")
-        fi
-    done
-
-    if [[ ${#visible_targets[@]} -eq 0 ]]; then
-        warn "$(tr_msg no_removable)"
-        if [[ ${#hidden_targets[@]} -gt 0 ]]; then
-            info "Nicht angezeigt (aktuell nicht vorhanden oder nicht vom Skript verwaltet):"
-            local h
-            for h in "${hidden_targets[@]}"; do
-                printf '  - %-20s %s\n' "$h" "$(component_hidden_reason "$h")"
-            done
-        fi
-        return 1
-    fi
-
-    while true; do
-        echo
-        echo -e "${C_BOLD}${C_YELLOW_BOLD}$(tr_msg selective_menu_title)${C_RESET}"
-        local i
-        for i in "${!visible_targets[@]}"; do
-            marker=" "
-            [[ "${selected_flags[$i]}" == "true" ]] && marker="x"
-            printf '  %2d) [%s] %-18s - %s\n' "$((i+1))" "$marker" "${visible_targets[$i]}" "$(component_menu_description "${visible_targets[$i]}")"
-        done
-        if [[ ${#hidden_targets[@]} -gt 0 ]]; then
-            echo ""
-            info "Nicht angezeigt (aktuell nicht vorhanden oder nicht vom Skript verwaltet):"
-            local h
-            for h in "${hidden_targets[@]}"; do
-                printf '  - %-20s %s\n' "$h" "$(component_hidden_reason "$h")"
-            done
-        fi
-        echo ""
-        printf '  a) %s\n' "$(tr_msg mark_all)"
-        printf '  n) %s\n' "$(tr_msg clear_all)"
-        printf '  f) %s\n' "$(tr_msg apply_selection)"
-        printf '  q) %s\n' "$(tr_msg cancel)"
-        printf '     %s\n' "$(tr_msg enter_apply_hint)"
-        echo ""
-        read -rp "$(tr_msg toggle_prompt)" input </dev/tty
-        input="${input#${input%%[![:space:]]*}}"
-        input="${input%${input##*[![:space:]]}}"
-
-        case "$input" in
-            "")
-                csv=""
-                for i in "${!visible_targets[@]}"; do
-                    [[ "${selected_flags[$i]}" == "true" ]] || continue
-                    [[ -n "$csv" ]] && csv+="," 
-                    csv+="${visible_targets[$i]}"
-                done
-                [[ -n "$csv" ]] || continue
-                SELECTIVE_MENU_RESULT="$csv"
-                return 0 ;;
-            a|A)
-                for i in "${!selected_flags[@]}"; do selected_flags[$i]="true"; done ;;
-            n|N)
-                for i in "${!selected_flags[@]}"; do selected_flags[$i]="false"; done ;;
-            f|F)
-                csv=""
-                for i in "${!visible_targets[@]}"; do
-                    [[ "${selected_flags[$i]}" == "true" ]] || continue
-                    [[ -n "$csv" ]] && csv+="," 
-                    csv+="${visible_targets[$i]}"
-                done
-                [[ -n "$csv" ]] || { warn "$(tr_msg nothing_selected)"; continue; }
-                SELECTIVE_MENU_RESULT="$csv"
-                return 0 ;;
-            q|Q)
-                return 1 ;;
-            *)
-                input="${input//;/,}"
-                input="${input// /,}"
-                IFS=',' read -r -a parts <<< "$input"
-                local selected_count=0
-                for i in "${!selected_flags[@]}"; do
-                    [[ "${selected_flags[$i]}" == "true" ]] && selected_count=$((selected_count+1))
-                done
-                if [[ ${#parts[@]} -eq 1 ]] && [[ "${parts[0]}" =~ ^[0-9]+$ ]] && (( selected_count == 0 )); then
-                    idx=$((parts[0]-1))
-                    if (( idx < 0 || idx >= ${#visible_targets[@]} )); then
-                        warn "$(tr_msg invalid_number): ${parts[0]}"
-                        continue
-                    fi
-                    SELECTIVE_MENU_RESULT="${visible_targets[$idx]}"
-                    return 0
-                fi
-                for part in "${parts[@]}"; do
-                    [[ -n "$part" ]] || continue
-                    [[ "$part" =~ ^[0-9]+$ ]] || { warn "$(tr_msg invalid_input): $part"; continue; }
-                    idx=$((part-1))
-                    if (( idx < 0 || idx >= ${#visible_targets[@]} )); then
-                        warn "$(tr_msg invalid_number): $part"
-                        continue
-                    fi
-                    if [[ "${selected_flags[$idx]}" == "true" ]]; then
-                        selected_flags[$idx]="false"
-                    else
-                        selected_flags[$idx]="true"
-                    fi
-                done ;;
-        esac
-    done
-}
-
-component_hidden_reason() {
-    local target="$1"
-    case "$target" in
-        ssh_baseline) echo "kein verwalteter SSH-Baseline-Drop-in erkannt" ;;
-        ssh_crypto) echo "keine verwaltete SSH-Crypto-Policy erkannt" ;;
-        ssh_google_2fa|google_2fa|ssh_2fa) echo "keine Google-2FA-Spuren für SSH erkannt" ;;
-        banners|banner) echo "keine vom Skript verwalteten Banner erkannt" ;;
-        auditd|audit) echo "auditd-Regeln/Paket aktuell nicht vorhanden" ;;
-        aide) echo "AIDE-Paket/Baseline aktuell nicht vorhanden" ;;
-        pam|pam_hardening) echo "kein verwalteter PAM-Rückbauzustand erkannt" ;;
-        login_umask|umask|system_umask) echo "keine verwaltete Login-UMASK erkannt" ;;
-        suid_sgid|suidsgid) echo "keine SUID/SGID-Baseline erkannt" ;;
-        sysctl) echo "keine verwaltete Sysctl-Datei erkannt" ;;
-        journald) echo "keine verwaltete Journald-Konfiguration erkannt" ;;
-        sudoers|sudoers_tty) echo "kein verwalteter sudoers-Rückbaupunkt erkannt" ;;
-        modules|module_blacklist) echo "keine verwaltete Modul-Blacklist erkannt" ;;
-        fail2ban) echo "Fail2ban-Paket/jail.local aktuell nicht vorhanden" ;;
-        unattended_upgrades) echo "Unattended-Upgrades-Konfiguration aktuell nicht vorhanden" ;;
-        clamav) echo "ClamAV-Paket aktuell nicht vorhanden" ;;
-        ufw) echo "UFW-Paket oder verwaltete Regeln aktuell nicht vorhanden" ;;
-        *) echo "aktuell nicht vorhanden" ;;
-    esac
-}
-
-component_removal_preview() {
-    local target="$1"
-    case "$target" in
-        ssh_baseline)
-            printf '%s\n' "- entfernt verwaltete SSH-Baseline-Parameter aus ${SSHD_HARDENING_DROPIN}" \
-                          "- belässt die SSH-Crypto-Policy unangetastet, falls separat verwaltet" \
-                          "- validiert sshd -t und startet SSH bei Erfolg neu" ;;
-        ssh_crypto)
-            printf '%s\n' "- entfernt nur MACs/Ciphers/KexAlgorithms aus ${SSHD_HARDENING_DROPIN}" \
-                          "- belässt sonstige SSH-Basishärtung unangetastet" \
-                          "- validiert sshd -t und startet SSH bei Erfolg neu" ;;
-        ssh_google_2fa|google_2fa|ssh_2fa)
-            printf '%s\n' "- entfernt pam_google_authenticator aus /etc/pam.d/sshd" \
-                          "- entfernt AuthenticationMethods publickey,keyboard-interactive und deaktiviert keyboard-interactive/challenge-response" \
-                          "- entfernt die .google_authenticator-Datei des aktuellen Benutzerkontexts und startet SSH bei Erfolg neu" ;;
-        banners|banner)
-            printf '%s\n' "- stellt Banner-/MOTD-Backups wieder her oder leert verwaltete Banner" \
-                          "- entfernt ggf. die Banner-Referenz aus sshd_config" \
-                          "- startet SSH bei Bedarf neu" ;;
-        auditd|audit)
-            printf '%s\n' "- stellt ${AUDITD_RULES} wieder her, falls ein Backup vorhanden ist" \
-                          "- entfernt auditd/audispd-Pakete, wenn installiert" \
-                          "- deaktiviert bzw. stoppt auditd" ;;
-        aide)
-            printf '%s\n' "- entfernt AIDE-Baseline, Cronjob und lokale Excludes" \
-                          "- entfernt AIDE-Pakete, wenn installiert" \
-                          "- bestehende AIDE-Logs bleiben erhalten" ;;
-        pam|pam_hardening)
-            printf '%s\n' "- stellt pwquality-/faillock-Konfiguration wieder her" \
-                          "- hebt einen vom Skript gesetzten Root-Lock wieder auf" \
-                          "- führt optional einen sudo/PAM-Smoketest aus" ;;
-        login_umask|umask)
-            printf '%s\n' "- stellt ${LOGIN_DEFS_FILE} wieder her" \
-                          "- entfernt ${PROFILE_UMASK_FILE}" \
-                          "- wirkt vollständig erst in neuen Login-Sitzungen" ;;
-        suid_sgid|suidsgid)
-            printf '%s\n' "- entfernt Baseline-Datei und Report unter /var/lib/security-script" \
-                          "- entfernt Daily-Cronjob und Inventory-Skript" \
-                          "- führt keine Änderungen an SUID/SGID-Dateien selbst durch" ;;
-        sysctl)
-            printf '%s\n' "- stellt ${SYSCTL_CONFIG_FILE} wieder her" \
-                          "- lädt sysctl-Werte neu" \
-                          "- kann sicherheitsrelevante Kernel-/Netzwerkparameter zurücksetzen" ;;
-        journald)
-            printf '%s\n' "- stellt /etc/systemd/journald.conf wieder her" \
-                          "- startet systemd-journald neu" \
-                          "- vorhandene Logs bleiben erhalten" ;;
-        sudoers|sudoers_tty)
-            printf '%s\n' "- stellt ${SUDOERS_TTY_FILE} wieder her oder entfernt den verwalteten Eintrag" \
-                          "- validiert die sudoers-Syntax mit visudo" \
-                          "- ändert keine anderen sudoers-Regeln" ;;
-        modules|module_blacklist)
-            printf '%s\n' "- stellt ${MODPROBE_BLACKLIST} wieder her oder entfernt sie" \
-                          "- aktualisiert ggf. initramfs" \
-                          "- bereits geladene Module werden nicht aktiv entladen" ;;
+tx_after_restore() {
+    local component="$1"
+    case "$component" in
+        journald) systemctl restart systemd-journald ;;
         fail2ban)
-            printf '%s\n' "- stellt /etc/fail2ban/jail.local wieder her oder entfernt den verwalteten Zustand" \
-                          "- deaktiviert/stoppt Fail2ban und entfernt das Paket, wenn installiert" \
-                          "- bestehende Logs unter /var/log/fail2ban.log bleiben erhalten" ;;
-        unattended_upgrades)
-            printf '%s\n' "- stellt 20auto-upgrades und 50unattended-upgrades wieder her" \
-                          "- entfernt unattended-upgrades, wenn installiert" \
-                          "- ändert keine bereits installierten Updates" ;;
-        clamav)
-            printf '%s\n' "- stoppt ClamAV-Dienste und entfernt ClamAV-Pakete" \
-                          "- belässt Virensignaturdaten unter /var/lib/clamav in der Regel unangetastet" \
-                          "- entfernt keine Dateien, die ClamAV zuvor gefunden hat" ;;
-        ufw)
-            printf '%s\n' "- deaktiviert UFW und entfernt das Paket, wenn installiert" \
-                          "- verwaltete Firewall-Regeln werden damit aufgehoben" \
-                          "- andere Netzwerkdienste bleiben unverändert" ;;
-        *) printf '%s\n' "- keine Vorschau verfügbar" ;;
+            if systemctl is-active --quiet fail2ban; then
+                fail2ban-client -t && systemctl restart fail2ban
+            fi ;;
+        auditd)
+            if systemctl is-active --quiet auditd; then augenrules --load; fi ;;
+        modules) if command -v update-initramfs >/dev/null; then update-initramfs -u; fi ;;
+        login_umask|coredumps|core_dumps) systemctl daemon-reload ;;
+        fstab)
+            warn "$(ui 'Mount-Optionen nach Neustart prüfen.' 'Check mount options after reboot.')"
+            rollback_report_manual "fstab: reboot" ;;
     esac
 }
 
-clear_managed_banner_file() {
-    local file="$1"
-    if [[ -f "${file}${BACKUP_SUFFIX}" ]]; then
-        restore_file "$file"
-        return 0
+tx_rollback_plan() {
+    local mode="$1" targets="${2:-}" id component kind key before after line group
+    local access="" pending=false errors=0 sudoers=false desc
+    local -a selected=() plan=() guarded=() refresh=()
+    local -A done_refresh=()
+    if [[ "$mode" == selective ]]; then
+        tx_choose_components "$targets" || { [[ $? == 2 ]] && return 0; return 1; }
     fi
-    if [[ -f "$file" ]] && grep -q "AUTHORIZED ACCESS ONLY" "$file" 2>/dev/null; then
-        : > "$file"
-        chmod 644 "$file" 2>/dev/null || true
-        success "  ✔ Cleared managed banner file: $file"
-    fi
-}
-
-remove_sshd_banner_reference_if_needed() {
-    local sc="/etc/ssh/sshd_config"
-    if [[ -f "${sc}${BACKUP_SUFFIX}" ]]; then
-        restore_file "$sc" || return 1
-    elif [[ -f "$sc" ]] && grep -qiE "^\s*Banner\s+$BANNER_FILE" "$sc"; then
-        sed -i -E "\|^\s*Banner\s+$BANNER_FILE\s*$|d" "$sc" \
-            && success "  ✔ Removed Banner directive from sshd_config." \
-            || warn "  Could not remove Banner directive from sshd_config."
-    fi
-    detect_ssh_service
-    systemctl restart "$SSH_SERVICE" >/dev/null 2>&1 && success "  ✔ SSH restarted." || warn "  SSH restart failed."
-}
-
-
-ssh_selective_prune_keys() {
-    local mode="$1"; shift
-    local file
-    local -a keys=("$@")
-    file=$(ssh_dropin_path_in_use)
-    if [[ ! -f "$file" ]]; then
-        info "  No managed SSH drop-in present."
-        return 0
-    fi
-
-    backup_file "$file" || return 1
-    local tf regex remaining_directives=0
-    tf=$(mktemp_tracked)
-    regex="^[[:space:]]*("
-    local k first=true
-    for k in "${keys[@]}"; do
-        if $first; then regex+="$k"; first=false; else regex+="|$k"; fi
-    done
-    regex+=")([[:space:]]|$)"
-
-    awk -v re="$regex" '
-        $0 ~ re { next }
-        { print }
-    ' "$file" > "$tf"
-
-    if cmp -s "$file" "$tf"; then
-        info "  No managed SSH directives for ${mode} needed rollback."
-        return 0
-    fi
-
-    remaining_directives=$(grep -Ecv '^\s*(#|$)' "$tf" 2>/dev/null || true)
-    if (( remaining_directives == 0 )); then
-        rm -f "$file" && success "  ✔ Removed managed SSH drop-in."
-    else
-        cp "$tf" "$file" && chmod 600 "$file" && success "  ✔ Updated managed SSH drop-in."
-    fi
-
-    detect_ssh_service
-    if sshd -t >/dev/null 2>&1; then
-        systemctl restart "$SSH_SERVICE" >/dev/null 2>&1 && success "  ✔ SSH restarted." || warn "  SSH restart failed."
-        return 0
-    fi
-
-    warn "  sshd validation failed after selective SSH rollback; restoring previous file."
-    restore_file "$file"
-    return 1
-}
-
-rollback_ssh_baseline_component() {
-    info "${C_BOLD}Selective rollback: ssh_baseline${C_RESET}"
-    register_expected_red_for_component "ssh_baseline"
-    ssh_selective_prune_keys "ssh_baseline" \
-        AllowAgentForwarding AllowTcpForwarding ChallengeResponseAuthentication KbdInteractiveAuthentication \
-        ClientAliveCountMax ClientAliveInterval LoginGraceTime MaxAuthTries MaxSessions \
-        PasswordAuthentication PermitRootLogin PermitUserEnvironment PrintLastLog UsePAM X11Forwarding
-}
-
-rollback_ssh_crypto_component() {
-    info "${C_BOLD}Selective rollback: ssh_crypto${C_RESET}"
-    register_expected_red_for_component "ssh_crypto"
-    ssh_selective_prune_keys "ssh_crypto" MACs Ciphers KexAlgorithms HostKeyAlgorithms PubkeyAcceptedAlgorithms
-}
-
-rollback_ssh_google_2fa_component() {
-    info "${C_BOLD}Selective rollback: ssh_google_2fa${C_RESET}"
-    register_expected_red_for_component "ssh_google_2fa"
-    local pam_file="/etc/pam.d/sshd" sshd_cfg="/etc/ssh/sshd_config"
-    local target_user="${SUDO_USER:-$(whoami)}"
-    local user_home; user_home=$(eval echo "~$target_user")
-    local pam_changed=false ssh_changed=false secret_removed=false
-
-    if [[ -f "$pam_file" ]]; then
-        backup_file "$pam_file"
-        local tp; tp=$(mktemp_tracked)
-        cp "$pam_file" "$tp"
-        if grep -Eq '^[[:space:]]*auth[[:space:]].*pam_google_authenticator\.so\b' "$tp"; then
-            sed -i -E '/^[[:space:]]*auth[[:space:]].*pam_google_authenticator\.so\b/d' "$tp"
-            pam_changed=true
+    while IFS= read -r line; do
+        IFS=$'\t' read -r id component kind key before after <<< "$line"
+        [[ "$id" =~ ^[a-f0-9]{64}$ && "$component" =~ ^[a-z0-9_]+$ ]] || return 1
+        [[ ! -e "$TX_DIR/$id.done" ]] || continue
+        if [[ "$mode" == selective && " ${selected[*]} " != *" $component "* ]]; then
+            pending=true
+            continue
         fi
-        if $pam_changed; then
-            validate_pam_file "$tp" || { error "PAM validation failed after Google 2FA rollback."; rm -f "$tp"; return 1; }
-            if $DRY_RUN; then
-                dry_run_echo "Update $pam_file (remove pam_google_authenticator)"
-                rm -f "$tp" 2>/dev/null || true
-            else
-                mv "$tp" "$pam_file" && chmod 644 "$pam_file" && log_change "MODIFIED:$pam_file (rollback ssh_google_2fa)"
-                success "  ✔ Removed pam_google_authenticator from $pam_file."
-            fi
-        else
-            rm -f "$tp" 2>/dev/null || true
+        if ! tx_validate_entry "$id" "$kind" "$key" "$before" "$after"; then
+            error "$(ui 'Konflikt oder beschädigte Sicherung' 'Conflict or damaged backup') $key"
+            errors=1
+            continue
         fi
-    fi
-
-    if [[ -f "$sshd_cfg" ]]; then
-        backup_file "$sshd_cfg"
-        local ts; ts=$(mktemp_tracked)
-        cp "$sshd_cfg" "$ts"
-        if grep -qiE '^[[:space:]]*AuthenticationMethods[[:space:]].*keyboard-interactive' "$ts"; then
-            sed -i -E '/^[[:space:]]*AuthenticationMethods[[:space:]].*keyboard-interactive/d' "$ts"
-            ssh_changed=true
-        fi
-        set_sshd_param "KbdInteractiveAuthentication" "no" "$ts" && ssh_changed=true || true
-        set_sshd_param "ChallengeResponseAuthentication" "no" "$ts" && ssh_changed=true || true
-        if $ssh_changed; then
-            if $DRY_RUN; then
-                dry_run_echo "Update $sshd_cfg (disable keyboard-interactive Google 2FA)"
-                rm -f "$ts" 2>/dev/null || true
-            else
-                apply_sshd_config "$ts" || return 1
-            fi
-        else
-            rm -f "$ts" 2>/dev/null || true
-        fi
-    fi
-
-    if [[ -f "$user_home/.google_authenticator" ]]; then
-        backup_file "$user_home/.google_authenticator"
-        if $DRY_RUN; then
-            dry_run_echo "Remove $user_home/.google_authenticator"
-        else
-            rm -f "$user_home/.google_authenticator" && success "  ✔ Removed $user_home/.google_authenticator."
-            secret_removed=true
-        fi
-    fi
-
-    local pkg_present=false
-    if is_package_installed "libpam-google-authenticator"; then
-        pkg_present=true
-        if $DRY_RUN; then
-            dry_run_echo "Remove package libpam-google-authenticator"
-        else
-            remove_packages_if_present "libpam-google-authenticator"
-        fi
-    fi
-
-    if ! $pam_changed && ! $ssh_changed && ! $secret_removed && ! $pkg_present; then
-        info "  No Google 2FA state needed rollback."
-        return 0
-    fi
-
-    detect_ssh_service
-    if ! $DRY_RUN; then
-        if sshd -t 2>/dev/null; then
-            systemctl restart "$SSH_SERVICE" >/dev/null 2>&1 && success "  ✔ SSH restarted." || warn "  SSH restart failed after Google 2FA rollback."
-        else
-            warn "  sshd validation failed after Google 2FA rollback; not restarting service."
-            return 1
-        fi
-    fi
-}
-
-rollback_fail2ban_component() {
-    info "${C_BOLD}Selective rollback: fail2ban${C_RESET}"
-    register_expected_red_for_component "fail2ban"
-    restore_file "/etc/fail2ban/jail.local"
-    systemctl disable --now fail2ban >/dev/null 2>&1 || true
-    remove_packages_if_present "fail2ban"
-    info "  Fail2ban-Logs bleiben unter /var/log/fail2ban.log erhalten."
-}
-
-rollback_unattended_upgrades_component() {
-    info "${C_BOLD}Selective rollback: unattended_upgrades${C_RESET}"
-    register_expected_red_for_component "unattended_upgrades"
-    restore_file "/etc/apt/apt.conf.d/20auto-upgrades"
-    restore_file "/etc/apt/apt.conf.d/50unattended-upgrades"
-    remove_packages_if_present "unattended-upgrades"
-}
-
-rollback_clamav_component() {
-    info "${C_BOLD}Selective rollback: clamav${C_RESET}"
-    register_expected_red_for_component "clamav"
-    systemctl disable --now clamav-daemon clamav-freshclam >/dev/null 2>&1 || true
-    remove_packages_if_present "clamav-daemon" "clamav-freshclam" "clamav"
-    info "  Virensignaturen unter /var/lib/clamav bleiben in der Regel erhalten."
-}
-
-rollback_ufw_component() {
-    if $DRY_RUN; then dry_run_echo "Disable and remove UFW"; return 0; fi
-    info "${C_BOLD}Selective rollback: ufw${C_RESET}"
-    register_expected_red_for_component "ufw"
-    command -v ufw >/dev/null 2>&1 && ufw --force disable >/dev/null 2>&1 && success "  ✔ UFW disabled." || true
-    remove_packages_if_present "ufw"
-}
-
-rollback_banners_component() {
-    info "${C_BOLD}Selective rollback: banners${C_RESET}"
-    register_expected_red_for_component "banners"
-    clear_managed_banner_file "$BANNER_FILE"
-    clear_managed_banner_file "$MOTD_FILE"
-    remove_sshd_banner_reference_if_needed
-}
-
-rollback_ssh_component() {
-    info "${C_BOLD}Selective rollback: ssh${C_RESET}"
-    register_expected_red_for_component "ssh"
-    rollback_ssh_crypto_component || return 1
-    echo
-    rollback_ssh_baseline_component
-}
-
-
-rollback_auditd_component() {
-    info "${C_BOLD}Selective rollback: auditd${C_RESET}"
-    register_expected_red_for_component "auditd"
-    restore_file "$AUDITD_RULES"
-    if [[ -f "$AUDITD_RULES" ]]; then
-        command -v augenrules >/dev/null 2>&1 && augenrules --load >/dev/null 2>&1 || true
-        systemctl restart auditd >/dev/null 2>&1 && success "  ✔ auditd restarted with restored rules." || true
-    fi
-    if is_package_installed "auditd" || is_package_installed "audispd-plugins"; then
-        systemctl disable --now auditd >/dev/null 2>&1 || true
-        remove_packages_if_present "audispd-plugins" "auditd"
-    fi
-    info "  Audit-Logs bleiben unter /var/log/audit/audit.log erhalten."
-}
-
-rollback_aide_component() {
-    info "${C_BOLD}Selective rollback: aide${C_RESET}"
-    register_expected_red_for_component "aide"
-    restore_file "$AIDE_CRON"
-    restore_file "$AIDE_LOCAL_EXCLUDES"
-    if [[ -f /var/lib/aide/aide.db || -f /var/lib/aide/aide.db.new || -f /var/lib/aide/aide.db.gz || -f /var/lib/aide/aide.conf.autogenerated ]]; then
-        rm -f /var/lib/aide/aide.db /var/lib/aide/aide.db.new /var/lib/aide/aide.db.gz /var/lib/aide/aide.conf.autogenerated >/dev/null 2>&1 || true
-        success "  ✔ Removed AIDE baseline/config files."
-    fi
-    remove_packages_if_present "aide-common" "aide"
-    info "  AIDE-Logs bleiben unter /var/log/aide-check.log und /var/log/aide-report-*.log erhalten."
-}
-
-rollback_pam_component() {
-    info "${C_BOLD}Selective rollback: pam${C_RESET}"
-    register_expected_red_for_component "pam"
-    restore_file "$PWQUALITY_CONF"
-    restore_file "$FAILLOCK_CONF"
-    finalize_pam_rollback_state true
-}
-
-rollback_login_umask_component() {
-    info "${C_BOLD}Selective rollback: login_umask${C_RESET}"
-    register_expected_red_for_component "login_umask"
-    restore_file "$LOGIN_DEFS_FILE"
-
-    if [[ -f "${PROFILE_UMASK_FILE}${BACKUP_SUFFIX}" ]]; then
-        restore_file "$PROFILE_UMASK_FILE"
-    elif [[ -f "$PROFILE_UMASK_FILE" ]]; then
-        rm -f "$PROFILE_UMASK_FILE"             && success "  ✔ Removed shell umask hook."             || warn "  Could not remove shell umask hook."
-    fi
-
-    if [[ -f "${SYSTEM_UMASK_SYSTEMD_DROPIN}${BACKUP_SUFFIX}" ]]; then
-        restore_file "$SYSTEM_UMASK_SYSTEMD_DROPIN"
-    elif [[ -f "$SYSTEM_UMASK_SYSTEMD_DROPIN" ]]; then
-        rm -f "$SYSTEM_UMASK_SYSTEMD_DROPIN"             && success "  ✔ Removed systemd system umask drop-in."             || warn "  Could not remove systemd system umask drop-in."
-    fi
-
-    if [[ -f "${USER_UMASK_SYSTEMD_DROPIN}${BACKUP_SUFFIX}" ]]; then
-        restore_file "$USER_UMASK_SYSTEMD_DROPIN"
-    elif [[ -f "$USER_UMASK_SYSTEMD_DROPIN" ]]; then
-        rm -f "$USER_UMASK_SYSTEMD_DROPIN"             && success "  ✔ Removed systemd user umask drop-in."             || warn "  Could not remove systemd user umask drop-in."
-    fi
-
-    command -v systemctl >/dev/null 2>&1 && systemctl daemon-reload >/dev/null 2>&1 || true
-    info "  Existing services keep their current umask until restart/reboot; assessment should turn RED again immediately because the managed baseline was removed."
-    rollback_report_manual "review service restarts after umask rollback (existing processes keep prior umask until restart/reboot)"
-}
-
-rollback_suid_sgid_component() {
-    info "${C_BOLD}Selective rollback: suid_sgid${C_RESET}"
-    register_expected_red_for_component "suid_sgid"
-    restore_file "$SUID_SGID_AUDIT_CRON"
-    restore_file "$SUID_SGID_AUDIT_SCRIPT"
-    if [[ -f "$SUID_SGID_AUDIT_CRON" ]]; then
-        rm -f "$SUID_SGID_AUDIT_CRON"             && success "  ✔ Removed SUID/SGID daily cron job."             || warn "  Could not remove SUID/SGID daily cron job."
-    fi
-    if [[ -f "$SUID_SGID_AUDIT_SCRIPT" ]]; then
-        rm -f "$SUID_SGID_AUDIT_SCRIPT"             && success "  ✔ Removed SUID/SGID audit script."             || warn "  Could not remove SUID/SGID audit script."
-    fi
-    rm -f "$SUID_SGID_AUDIT_BASELINE" "$SUID_SGID_AUDIT_REPORT" >/dev/null 2>&1 || true
-    [[ ! -f "$SUID_SGID_AUDIT_BASELINE" ]] && success "  ✔ Removed SUID/SGID baseline/report files."
-}
-
-finalize_pam_rollback_state() {
-    local run_smoke_test="${1:-false}"
-    if command -v pam-auth-update >/dev/null 2>&1; then
-        if timeout 20 env DEBIAN_FRONTEND=noninteractive pam-auth-update --disable faillock --force </dev/null >/dev/null 2>&1; then
-            timeout 20 env DEBIAN_FRONTEND=noninteractive pam-auth-update --force </dev/null >/dev/null 2>&1 || true
-            success "  ✔ pam-auth-update refresh executed."
-        else
-            warn "  pam-auth-update refresh timed out or failed; continuing rollback."
-        fi
-    fi
-    if [[ -f "$TRANSACTION_LOG" ]] && grep -q "|ROOT_LOCKED|" "$TRANSACTION_LOG"; then
-        if passwd -S root 2>/dev/null | grep -qE "^root\s+L"; then
-            passwd -u root >/dev/null 2>&1 && success "  ✔ Root account unlocked." || warn "  Could not unlock root."
-        fi
-    fi
-    if [[ "$run_smoke_test" == "true" ]]; then
-        sudo_smoke_test "/etc/pam.d/common-auth" || warn "  PAM smoke test reported an issue after rollback."
-    fi
-}
-
-rollback_sysctl_component() {
-    info "${C_BOLD}Selective rollback: sysctl${C_RESET}"
-    register_expected_red_for_component "sysctl"
-    restore_file "$SYSCTL_CONFIG_FILE"
-    sysctl --system >/dev/null 2>&1 && success "  ✔ Sysctl reloaded." || warn "  Sysctl reload failed."
-}
-
-rollback_journald_component() {
-    info "${C_BOLD}Selective rollback: journald${C_RESET}"
-    restore_file "/etc/systemd/journald.conf"
-    systemctl restart systemd-journald >/dev/null 2>&1 && success "  ✔ systemd-journald restarted." || warn "  journald restart failed."
-}
-
-rollback_sudoers_component() {
-    info "${C_BOLD}Selective rollback: sudoers${C_RESET}"
-    register_expected_red_for_component "sudoers"
-    restore_file "$SUDOERS_TTY_FILE"
-    visudo -cf /etc/sudoers >/dev/null 2>&1 && success "  ✔ sudoers syntax verified." || warn "  visudo reported a syntax issue."
-}
-
-rollback_modules_component() {
-    info "${C_BOLD}Selective rollback: modules${C_RESET}"
-    register_expected_red_for_component "modules"
-    restore_file "$MODPROBE_BLACKLIST"
-    command -v update-initramfs >/dev/null 2>&1 && update-initramfs -u >/dev/null 2>&1 && success "  ✔ initramfs updated." || true
-}
-
-archive_transaction_log() {
-    [[ -f "$TRANSACTION_LOG" ]] || return 0
-    local archived
-    archived="${TRANSACTION_LOG}.rolledback.$(date +%Y%m%d_%H%M%S)"
-    mv "$TRANSACTION_LOG" "$archived" \
-        && info "$(tr_msg archive_txlog_ok): $archived" \
-        || warn "$(tr_msg archive_txlog_fail)"
-}
-
-run_selective_removal() {
-    local raw_targets="$1"
-    rollback_report_reset
-    local normalized target errors=0
-    local -a targets=()
-    local -a effective_targets=()
-
-    if [[ -z "$raw_targets" || "$raw_targets" == "__MENU__" || "$raw_targets" == "menu" ]]; then
-        interactive_selective_removal_menu || {
-            info "$(tr_msg aborted_selective)"
-            return 0
-        }
-        raw_targets="$SELECTIVE_MENU_RESULT"
-    fi
-
-    normalized="${raw_targets// /}"
-    IFS=',' read -r -a targets <<< "$normalized"
-
-    for target in "${targets[@]}"; do
-        [[ -n "$target" ]] || continue
-        effective_targets+=("$target")
-    done
-
-    [[ ${#effective_targets[@]} -gt 0 ]] || { warn "$(tr_msg no_valid_targets)"; return 1; }
-
-    echo
-    echo -e "${C_BOLD}${C_YELLOW_BOLD}╔══════════════════════════════════════════════════════════════╗${C_RESET}"
-    echo -e "${C_BOLD}${C_YELLOW_BOLD}║      SELECTIVE ROLLBACK — REMOVING SELECTED COMPONENTS      ║${C_RESET}"
-    echo -e "${C_BOLD}${C_YELLOW_BOLD}╚══════════════════════════════════════════════════════════════╝${C_RESET}"
-    echo
-    info "$(tr_msg selected_targets): ${effective_targets[*]}"
-    echo ""
-    info "Folgende Änderungen werden durchgeführt:"
-    local preview_target
-    for preview_target in "${effective_targets[@]}"; do
-        echo "  • ${preview_target}:"
-        while IFS= read -r preview_line; do
-            [[ -n "$preview_line" ]] || continue
-            echo "      ${preview_line}"
-        done < <(component_removal_preview "$preview_target")
-    done
-
-    if $DRY_RUN; then
-        dry_run_echo "Selective rollback: ${effective_targets[*]}"
-        return 0
-    fi
-    if ! $AUTO_MODE; then
-        ask_yes_no "$(tr_msg confirm_selective_remove)" "n" || {
-            info "Selektives Entfernen abgebrochen."
-            return 0
-        }
-    fi
-
-    for target in "${effective_targets[@]}"; do
-        case "$target" in
-            ssh)                         rollback_ssh_component || errors=$((errors+1)) ;;
-            ssh_baseline|ssh_hardening)  rollback_ssh_baseline_component || errors=$((errors+1)) ;;
-            ssh_crypto)                  rollback_ssh_crypto_component || errors=$((errors+1)) ;;
-            ssh_google_2fa|google_2fa|ssh_2fa) rollback_ssh_google_2fa_component || errors=$((errors+1)) ;;
-            banners|banner)               rollback_banners_component || errors=$((errors+1)) ;;
-            auditd|audit)                 rollback_auditd_component || errors=$((errors+1)) ;;
-            aide)                         rollback_aide_component || errors=$((errors+1)) ;;
-            pam|pam_hardening)            rollback_pam_component || errors=$((errors+1)) ;;
-            login_umask|umask|system_umask) rollback_login_umask_component || errors=$((errors+1)) ;;
-            suid_sgid|suidsgid)           rollback_suid_sgid_component || errors=$((errors+1)) ;;
-            sysctl)                       rollback_sysctl_component || errors=$((errors+1)) ;;
-            journald)                     rollback_journald_component || errors=$((errors+1)) ;;
-            sudoers|sudoers_tty)          rollback_sudoers_component || errors=$((errors+1)) ;;
-            modules|module_blacklist)     rollback_modules_component || errors=$((errors+1)) ;;
-            fail2ban)                     rollback_fail2ban_component || errors=$((errors+1)) ;;
-            unattended_upgrades)          rollback_unattended_upgrades_component || errors=$((errors+1)) ;;
-            clamav)                       rollback_clamav_component || errors=$((errors+1)) ;;
-            ufw)                          rollback_ufw_component || errors=$((errors+1)) ;;
-            *) warn "Unknown remove target: $target" ; errors=$((errors+1)) ;;
+        case "$kind" in
+            file)
+                if [[ "$before" == absent ]]; then desc=$(ui 'Entfernen' 'Remove'); else desc=$(ui 'Wiederherstellen' 'Restore'); fi
+                case "$key" in
+                    /etc/ssh/*) access=ssh; guarded+=("$key") ;;
+                    /etc/pam.d/*|/etc/security/faillock.conf|/etc/security/pwquality.conf|/etc/sudoers|/etc/sudoers.d/*)
+                        access="${access:-pam}"; guarded+=("$key")
+                        [[ "$key" != /etc/sudoers* ]] || sudoers=true ;;
+                esac
+                refresh+=("$component") ;;
+            package) desc=$(ui 'Paket bleibt installiert, manuell prüfen' 'Package retained, review manually') ;;
+            manual) desc=$(ui 'Manuell prüfen' 'Review manually') ;;
+            *) desc="$kind $after → $before" ;;
         esac
-        echo
+        printf '  [%s] %s  %s\n' "$component" "$desc" "$key"
+        plan+=("$line")
+    done < "$TX_DIR/changes"
+    (( errors == 0 && ${#plan[@]} > 0 )) || return 1
+    if [[ -n "$access" ]]; then
+        info "$(ui 'Für den Zugangstest ist eine zweite SSH-Sitzung mit sudo nötig.' 'A second SSH session with sudo is required for verification.')"
+    fi
+    $DRY_RUN && return 0
+    if ! $AUTO_MODE; then
+        ask_yes_no "$(ui 'Nur die angezeigten Änderungen rückgängig machen?' 'Revert only the changes shown?')" n || return 0
+    fi
+    # Recheck after the prompt before touching any file. Process access changes
+    # first so an unavailable guard cannot leave a half-executed rollback.
+    for line in "${plan[@]}"; do
+        IFS=$'\t' read -r id component kind key before after <<< "$line"
+        tx_validate_entry "$id" "$kind" "$key" "$before" "$after" || return 1
     done
-
-    write_rollback_action_report
-    print_security_log_summary
-    (( errors == 0 ))
+    if [[ -n "$access" ]]; then
+        detect_ssh_service
+        access_guard_start "$access" "${guarded[@]}" || return 1
+        for line in "${plan[@]}"; do
+            IFS=$'\t' read -r id component kind key before after <<< "$line"
+            [[ "$kind" == file && " ${guarded[*]} " == *" $key "* ]] || continue
+            if ! tx_restore_file "$key" "$id" "$before"; then access_guard_rollback; return 1; fi
+        done
+        if $sudoers && ! visudo -c; then access_guard_rollback; return 1; fi
+        access_guard_confirm || return 1
+        # The second-login prompt can take several minutes.
+        for line in "${plan[@]}"; do
+            IFS=$'\t' read -r id component kind key before after <<< "$line"
+            tx_validate_entry "$id" "$kind" "$key" "$before" "$after" || return 1
+        done
+    fi
+    for group in ufw file sysctl service package manual; do
+        for line in "${plan[@]}"; do
+            IFS=$'\t' read -r id component kind key before after <<< "$line"
+            [[ "$kind" == "$group" ]] || continue
+            case "$kind" in
+                package|manual) rollback_report_manual "$kind $key"; continue ;;
+                file) [[ " ${guarded[*]} " != *" $key "* ]] || continue ;;
+            esac
+            if ! tx_apply_entry "$id" "$kind" "$key" "$before"; then
+                error "$(ui 'Wiederherstellung fehlgeschlagen' 'Restoration failed') $key"
+                rollback_report_failed "$kind $key"
+                return 1
+            fi
+        done
+    done
+    for component in "${refresh[@]}"; do
+        [[ -z "${done_refresh[$component]:-}" ]] || continue
+        done_refresh["$component"]=1
+        tx_after_restore "$component" || { rollback_report_failed "$component"; return 1; }
+    done
+    for line in "${plan[@]}"; do
+        IFS=$'\t' read -r id component kind key before after <<< "$line"
+        if [[ "$kind" != manual && "$kind" != package ]]; then
+            [[ "$(tx_state "$kind" "$key")" == "$before" ]] || { rollback_report_failed "$key"; return 1; }
+            rollback_report_reverted "$kind $key"
+            register_expected_red_for_component "$component"
+        fi
+    done
+    for line in "${plan[@]}"; do
+        id="${line%%$'\t'*}"
+        : > "$TX_DIR/$id.done" || return 1
+    done
+    $pending || : > "$TX_DIR/complete" || return 1
+    success "$(ui 'Bearbeitung abgeschlossen. Hinweise zur manuellen Prüfung beachten.' 'Processing complete. Review any manual steps above.')"
 }
 
-# ============================================================================
-# FULL ROLLBACK
-# ============================================================================
+tx_rollback() {
+    local rc=0
+    rollback_report_reset
+    tx_lock rollback || return 1
+    if tx_select_run; then
+        tx_rollback_plan "$@" || rc=1
+        if ! $DRY_RUN; then
+            if (( rc )); then
+                error "$(ui 'Rollback nicht abgeschlossen.' 'Rollback incomplete.')"
+                rollback_report_failed "${TX_DIR##*/}"
+            fi
+            write_rollback_action_report || rc=1
+        fi
+    else
+        rc=1
+    fi
+    tx_unlock
+    return "$rc"
+}
 
+run_selective_removal() { tx_rollback selective "$1"; }
+run_full_rollback() { tx_rollback full; }
 save_assessment_snapshot() {
     local outfile="$1"
     local id entry raw desc
     mkdir -p "$(dirname "$outfile")" 2>/dev/null || true
-    : > "$outfile"
+    : > "$outfile" && chmod 600 "$outfile" || return 1
     for id in "${ASSESS_ORDER[@]}"; do
         entry="${ASSESS_RESULTS[$id]:-}"
         [[ -n "$entry" ]] || continue
@@ -4541,384 +3711,32 @@ save_assessment_snapshot() {
     done
 }
 
-cleanup_package_residuals_after_rollback() {
-    if ! command -v apt-get >/dev/null 2>&1; then
-        return 0
-    fi
-    DEBIAN_FRONTEND=noninteractive timeout 180 apt-get autoremove -y --purge </dev/null >/dev/null 2>&1 \
-        && success "  ✔ Residual package cleanup completed." \
-        || warn "  Residual package cleanup timed out or failed."
-}
-
-print_rollback_validation_report() {
-    local report="$ROLLBACK_VALIDATION_REPORT"
-    local id entry raw now_norm base_raw base_norm
-    local matched=0 still_green=0 regressed=0 baseline_known=false
-    declare -A BASELINE_STATUS=()
-
-    if [[ -s "$BASELINE_SNAPSHOT" ]]; then
-        baseline_known=true
-        while IFS=$'\t' read -r id base_raw _desc; do
-            [[ -n "$id" ]] || continue
-            BASELINE_STATUS["$id"]="$base_raw"
-        done < "$BASELINE_SNAPSHOT"
-    fi
-
-    mkdir -p "$(dirname "$report")" 2>/dev/null || true
-    {
-        echo "Rollback validation report ($(date '+%Y-%m-%d %H:%M:%S'))"
-        echo
-    } > "$report"
-
-    if ! $baseline_known; then
-        {
-            echo "No pre-hardening baseline snapshot available."
-            echo "Interpretation hint: not every check should turn RED after rollback."
-            echo "Some items may already have been GREEN on the original system."
-        } >> "$report"
-        info "Rollback validation: no saved pre-hardening baseline found."
-        info "Not every check should turn RED after rollback — some controls may already have been GREEN originally."
-        info "Validation details: $report"
-        return 0
-    fi
-
-    for id in "${ASSESS_ORDER[@]}"; do
-        entry="${ASSESS_RESULTS[$id]:-}"
-        [[ -n "$entry" ]] || continue
-        raw="${entry%%:*}"
-        now_norm="$(normalize_matrix_status "$raw")"
-        base_raw="${BASELINE_STATUS[$id]:-UNKNOWN}"
-        if [[ "$base_raw" == "UNKNOWN" ]]; then
-            continue
-        fi
-        base_norm="$(normalize_matrix_status "$base_raw")"
-        if [[ "$now_norm" == "$base_norm" ]]; then
-            matched=$((matched+1))
-        elif [[ "$base_norm" == "RED" && "$now_norm" == "GREEN" ]]; then
-            still_green=$((still_green+1))
-            printf 'STILL_GREEN_AFTER_ROLLBACK\t%s\tbaseline=%s\tnow=%s\n' "$id" "$base_norm" "$now_norm" >> "$report"
-        elif [[ "$base_norm" == "GREEN" && "$now_norm" == "RED" ]]; then
-            regressed=$((regressed+1))
-            printf 'REGRESSED_BELOW_BASELINE\t%s\tbaseline=%s\tnow=%s\n' "$id" "$base_norm" "$now_norm" >> "$report"
-        fi
-    done
-
-    {
-        echo "Matched baseline checks: $matched"
-        echo "Still GREEN although baseline was RED: $still_green"
-        echo "Now RED although baseline was GREEN: $regressed"
-    } >> "$report"
-
-    info "Rollback validation against saved pre-hardening baseline:"
-    info "  Matches baseline again: $matched"
-    info "  Still GREEN although baseline was RED: $still_green"
-    info "  Now RED although baseline was GREEN: $regressed"
-    if (( still_green > 0 )); then
-        warn "Some findings are still GREEN after rollback. This usually means the rollback could not fully revert them, or they were changed outside the managed rollback path."
-    fi
-    if (( regressed > 0 )); then
-        warn "Some findings are now RED although the original baseline was GREEN. Review the rollback validation report."
-    fi
-    info "Validation details: $report"
-    [[ -f "$ROLLBACK_ACTION_REPORT" ]] && info "Rollback action report: $ROLLBACK_ACTION_REPORT"
-}
-
-run_full_rollback() {
-    if $DRY_RUN; then
-        dry_run_echo "Restore configuration backups and remove generated files"
-        find /etc /home /root -name "*${BACKUP_SUFFIX}" -print 2>/dev/null
-        if [[ -r "$TRANSACTION_LOG" ]]; then
-            awk -F'|' '$2=="PKG_INSTALLED" {print "Would purge: " $3}' "$TRANSACTION_LOG"
-        fi
-        dry_run_echo "Restore PAM, clean packages, reload services and archive the transaction log"
-        return 0
-    fi
-    rollback_report_reset
-    echo
-    echo -e "${C_BOLD}${C_RED_BOLD}╔══════════════════════════════════════════════════════════════╗${C_RESET}"
-    echo -e "${C_BOLD}${C_RED_BOLD}║           ROLLBACK — RESTORING ORIGINAL SYSTEM STATE        ║${C_RESET}"
-    echo -e "${C_BOLD}${C_RED_BOLD}╚══════════════════════════════════════════════════════════════╝${C_RESET}"
-    echo
-    info "Rollback runs fully automated and non-interactively."
-
-    local errors=0
-
-    register_expected_red_for_component "ssh"
-    register_expected_red_for_component "unattended_upgrades"
-    register_expected_red_for_component "ufw"
-    register_expected_red_for_component "fail2ban"
-    register_expected_red_for_component "clamav"
-    register_expected_red_for_component "auditd"
-    register_expected_red_for_component "aide"
-    register_expected_red_for_component "sysctl"
-    register_expected_red_for_component "sudoers"
-    register_expected_red_for_component "login_umask"
-    register_expected_red_for_component "suid_sgid"
-    register_expected_red_for_component "pam"
-    register_expected_red_for_component "banners"
-    register_expected_red_for_component "modules"
-
-    if [[ ! -f "$TRANSACTION_LOG" ]]; then
-        warn "No transaction log found at $TRANSACTION_LOG."
-        warn "Fallback: restore backups and remove recognisable generated files."
-    fi
-
-    # --- 1. Restore all backed-up config files ---
-    info "${C_BOLD}Step 1/7: Restoring backed-up configuration files...${C_RESET}"
-    local backup_count=0
-    while IFS= read -r -d '' backup; do
-        local original="${backup%"$BACKUP_SUFFIX"}"
-        info "  Restoring: $original"
-        if mv "$backup" "$original"; then
-            success "  ✔ Restored: $original"
-            rollback_report_reverted "restored backup during full rollback: $original"
-            backup_count=$((backup_count+1))
-        else
-            error "  ✘ Failed to restore: $original"
-            rollback_report_failed "failed to restore backup during full rollback: $original"
-            errors=$((errors+1))
-        fi
-    done < <(find /etc /home /root -name "*${BACKUP_SUFFIX}" -print0 2>/dev/null | sort -z)
-    (( backup_count > 0 )) && success "$backup_count config file(s) restored." || info "No backup files found."
-
-    # --- 2. Remove files added by the script ---
-    info "${C_BOLD}Step 2/7: Removing files added by the script...${C_RESET}"
-    local added_files=(
-        "$SYSCTL_CONFIG_FILE"
-        "$SUDOERS_TTY_FILE"
-        "$MODPROBE_BLACKLIST"
-        "$LIMITS_CONF"
-        "$SYSTEM_UMASK_SYSTEMD_DROPIN"
-        "$USER_UMASK_SYSTEMD_DROPIN"
-        "$AIDE_CRON"
-        "$AIDE_LOCAL_EXCLUDES"
-        "$AUDITD_RULES"
-        "$SSHD_HARDENING_DROPIN"
-        "$SSHD_HARDENING_DROPIN_LEGACY"
-    )
-    local f
-    for f in "${added_files[@]}"; do
-        if [[ -f "$f" ]] && ! [[ -f "${f}${BACKUP_SUFFIX}" ]]; then
-            if grep -q "generated by security_script.sh" "$f" 2>/dev/null || \
-               grep -q "Generated by security_script.sh" "$f" 2>/dev/null; then
-                rm -f "$f" && { success "  ✔ Removed: $f"; rollback_report_reverted "removed generated file during full rollback: $f"; } || { error "  ✘ Failed to remove: $f"; rollback_report_failed "failed to remove generated file during full rollback: $f"; errors=$((errors+1)); }
-            fi
-        fi
-    done
-
-    # --- 3. Clean up lingering banner configuration ---
-    info "${C_BOLD}Step 3/7: Cleaning up login banners...${C_RESET}"
-    rollback_banners_component || errors=$((errors+1))
-
-    # --- 4. PAM/root rollback ---
-    info "${C_BOLD}Step 4/7: Restoring PAM/root state...${C_RESET}"
-    finalize_pam_rollback_state false || errors=$((errors+1))
-
-    # --- 5. Reload sysctl/journald and module state ---
-    info "${C_BOLD}Step 5/7: Reloading sysctl/journald/module state...${C_RESET}"
-    rollback_sysctl_component || true
-    rollback_journald_component || true
-    rollback_modules_component || true
-    rollback_sudoers_component || true
-
-    # --- 6. Remove packages installed by this script ---
-    info "${C_BOLD}Step 6/7: Removing packages recorded as script-installed...${C_RESET}"
-    if [[ -f "$TRANSACTION_LOG" ]]; then
-        local pkgs_to_remove=()
-        while IFS='|' read -r _ts action pkg; do
-            [[ "$action" == "PKG_INSTALLED" ]] && pkgs_to_remove+=("$pkg")
-        done < "$TRANSACTION_LOG"
-        if [[ ${#pkgs_to_remove[@]} -gt 0 ]]; then
-            local unique_pkgs
-            unique_pkgs=$(printf "%s\n" "${pkgs_to_remove[@]}" | awk '!seen[$0]++')
-            while IFS= read -r pkg; do
-                [[ -z "$pkg" ]] && continue
-                if is_package_installed "$pkg"; then
-                    info "  Removing: $pkg"
-                    DEBIAN_FRONTEND=noninteractive timeout 180 apt-get purge -y "$pkg" </dev/null >/dev/null 2>&1 \
-                        && success "  ✔ Removed package: $pkg" \
-                        || warn "  Could not remove package: $pkg"
-                fi
-            done <<< "$unique_pkgs"
-        else
-            info "  No packages recorded in transaction log."
-        fi
-    else
-        info "  No transaction log — skipping package removal."
-    fi
-
-    cleanup_package_residuals_after_rollback
-
-    # --- 7. Restart affected services and archive transaction log ---
-    info "${C_BOLD}Step 7/7: Restarting affected services and archiving logs...${C_RESET}"
-    detect_ssh_service
-    if systemctl is-active --quiet "$SSH_SERVICE" 2>/dev/null; then
-        timeout 20 systemctl restart "$SSH_SERVICE" >/dev/null 2>&1 && success "  ✔ SSH restarted." || warn "  SSH restart timed out or failed."
-    fi
-    timeout 20 systemctl restart systemd-journald >/dev/null 2>&1 && success "  ✔ systemd-journald restarted." || warn "  systemd-journald restart timed out or failed."
-    timeout 20 sysctl --system >/dev/null 2>&1 && success "  ✔ Sysctl reloaded." || warn "  Sysctl reload timed out or failed."
-    if command -v pam-auth-update >/dev/null 2>&1; then
-        DEBIAN_FRONTEND=noninteractive timeout 30 pam-auth-update --force </dev/null >/dev/null 2>&1             && success "  ✔ pam-auth-update refresh executed."             || warn "  pam-auth-update refresh timed out or failed."
-    fi
-    archive_transaction_log
-
-    declare -gA ASSESS_RESULTS=()
-    declare -ga ASSESS_ORDER=()
-    run_assessment
-    print_rollback_validation_report
-
-    print_security_log_summary
-
-    echo
-    if (( errors == 0 )); then
-        echo -e "${C_GREEN_BOLD}╔══════════════════════════════════════════════════════╗${C_RESET}"
-        echo -e "${C_GREEN_BOLD}║  ROLLBACK COMPLETE — System restored successfully    ║${C_RESET}"
-        echo -e "${C_GREEN_BOLD}╚══════════════════════════════════════════════════════╝${C_RESET}"
-    else
-        echo -e "${C_RED_BOLD}╔══════════════════════════════════════════════════════╗${C_RESET}"
-        echo -e "${C_RED_BOLD}║  ROLLBACK COMPLETE with ${errors} error(s) — check above  ║${C_RESET}"
-        echo -e "${C_RED_BOLD}╚══════════════════════════════════════════════════════╝${C_RESET}"
-    fi
-    echo
-    rollback_report_manual "reboot recommended to ensure rollback is fully effective"
-    write_rollback_action_report
-    warn "A REBOOT is recommended to fully apply the rollback."
-}
-
 
 # ============================================================================
 # ASSESSMENT
 # ============================================================================
 run_assessment() {
     echo
-    echo -e "${C_BOLD}${C_CYAN}╔══════════════════════════════════════════════════════════════╗${C_RESET}"
-    echo -e "${C_BOLD}${C_CYAN}║       SECURITY ASSESSMENT MATRIX — SCANNING SYSTEM          ║${C_RESET}"
-    echo -e "${C_BOLD}${C_CYAN}╚══════════════════════════════════════════════════════════════╝${C_RESET}"
+    info "$(ui 'Server wird überprüft …' 'Checking server …')"
     echo
 
     # SSH
-    local ssh_root ssh_pass ssh_x11 ssh_agent ssh_tcp ssh_grace ssh_max_auth
-    ssh_root=$(get_effective_sshd_config "PermitRootLogin")
-    ssh_pass=$(get_effective_sshd_config "PasswordAuthentication")
-    ssh_x11=$(get_effective_sshd_config "X11Forwarding")
-    ssh_agent=$(get_effective_sshd_config "AllowAgentForwarding")
-    ssh_tcp=$(get_effective_sshd_config "AllowTcpForwarding")
-    ssh_grace=$(get_effective_sshd_config "LoginGraceTime")
-    ssh_max_auth=$(get_effective_sshd_config "MaxAuthTries")
+    assess_ssh_access
 
-    [[ "$ssh_root" =~ ^(no|prohibit-password|without-password)$ ]] \
-        && record_check "SSH_ROOT_LOGIN"   "PASS" "PermitRootLogin=$ssh_root" \
-        || record_check "SSH_ROOT_LOGIN"   "FAIL" "PermitRootLogin='${ssh_root:-yes}' — should be prohibit-password"
-    [[ "$(echo "${ssh_pass:-yes}" | tr '[:upper:]' '[:lower:]')" == "no" ]] \
-        && record_check "SSH_PASSWORD_AUTH" "PASS" "PasswordAuthentication=no" \
-        || record_check "SSH_PASSWORD_AUTH" "FAIL" "PasswordAuthentication='${ssh_pass:-yes}'"
-    [[ "$(echo "${ssh_x11:-no}" | tr '[:upper:]' '[:lower:]')" == "no" ]] \
-        && record_check "SSH_X11"          "PASS" "X11Forwarding=no" \
-        || record_check "SSH_X11"          "FAIL" "X11Forwarding='${ssh_x11:-yes}'"
-    [[ "$(echo "${ssh_agent:-yes}" | tr '[:upper:]' '[:lower:]')" == "no" ]] \
-        && record_check "SSH_AGENT_FWD"    "PASS" "AllowAgentForwarding=no" \
-        || record_check "SSH_AGENT_FWD"    "FAIL" "AllowAgentForwarding='${ssh_agent:-yes}'"
-    [[ "$(echo "${ssh_tcp:-yes}" | tr '[:upper:]' '[:lower:]')" == "no" ]] \
-        && record_check "SSH_TCP_FWD"      "PASS" "AllowTcpForwarding=no" \
-        || record_check "SSH_TCP_FWD"      "FAIL" "AllowTcpForwarding='${ssh_tcp:-yes}'"
-    local grace_num="${ssh_grace:-120}"; grace_num="${grace_num//[^0-9]/}"
-    (( ${grace_num:-120} <= 30 )) \
-        && record_check "SSH_GRACE_TIME"   "PASS" "LoginGraceTime=${ssh_grace}s" \
-        || record_check "SSH_GRACE_TIME"   "FAIL" "LoginGraceTime='${ssh_grace:-120}' — should be ≤30"
-    local max_auth="${ssh_max_auth:-6}"
-    (( ${max_auth:-6} <= 3 )) \
-        && record_check "SSH_MAX_AUTH"     "PASS" "MaxAuthTries=${ssh_max_auth}" \
-        || record_check "SSH_MAX_AUTH"     "FAIL" "MaxAuthTries='${ssh_max_auth:-6}' — should be ≤3"
-
-    local ssh_ciphers ssh_macs ssh_kex ssh_weak_ciphers ssh_weak_macs ssh_weak_kex
-    local -a ssh_crypto_issues=()
-    local strict_policy_managed=false strict_policy_effective=false
-    ssh_ciphers=$(get_effective_sshd_config "Ciphers" 2>/dev/null || true)
-    ssh_macs=$(get_effective_sshd_config "MACs" 2>/dev/null || true)
-    ssh_kex=$(get_effective_sshd_config "KexAlgorithms" 2>/dev/null || true)
-    [[ -f "$SSHD_HARDENING_DROPIN" ]] && grep -qiE '^# Optional Mil/Gov-oriented SSH crypto policy mode:[[:space:]]*strict([[:space:]]|$)' "$SSHD_HARDENING_DROPIN" 2>/dev/null && strict_policy_managed=true
-    ssh_effective_policy_matches_mode strict && strict_policy_effective=true || true
-    if [[ -z "$ssh_ciphers" || -z "$ssh_macs" || -z "$ssh_kex" ]]; then
-        ssh_crypto_issues+=("policy-not-explicit")
-    fi
-    ssh_weak_ciphers=$(ssh_values_matching_regex "$ssh_ciphers" '^(3des-cbc|aes128-cbc|aes192-cbc|aes256-cbc|blowfish-cbc|cast128-cbc|arcfour|arcfour128|arcfour256)$')
-    ssh_weak_macs=$(ssh_values_matching_regex "$ssh_macs" '^(hmac-md5|hmac-md5-96|hmac-sha1|hmac-sha1-96|umac-64@openssh.com|umac-64-etm@openssh.com|hmac-ripemd160|hmac-ripemd160@openssh.com)$')
-    ssh_weak_kex=$(ssh_values_matching_regex "$ssh_kex" '^(diffie-hellman-group1-sha1|diffie-hellman-group14-sha1|diffie-hellman-group-exchange-sha1)$')
-    [[ -n "$ssh_weak_ciphers" ]] && ssh_crypto_issues+=("weak-cipher:${ssh_weak_ciphers}")
-    [[ -n "$ssh_weak_macs" ]] && ssh_crypto_issues+=("weak-mac:${ssh_weak_macs}")
-    [[ -n "$ssh_weak_kex" ]] && ssh_crypto_issues+=("weak-kex:${ssh_weak_kex}")
-    if (( ${#ssh_crypto_issues[@]} > 0 )); then
-        record_check "SSH_CRYPTO_POLICY" "FAIL" "SSH crypto policy issue(s): ${ssh_crypto_issues[*]}"
-    elif $strict_policy_managed && $strict_policy_effective; then
-        record_check "SSH_CRYPTO_POLICY" "PASS" "Strict SSH crypto policy pinned (Ciphers/MACs/KEX)"
-    elif $strict_policy_effective; then
-        record_check "SSH_CRYPTO_POLICY" "PASS" "Strict SSH crypto policy effective"
-    else
-        record_check "SSH_CRYPTO_POLICY" "FAIL" "Strict SSH crypto policy not pinned/effective"
-    fi
-    ssh_google_2fa_assessment
-    assess_ssh_admin_key
-
-    # Firewall
-    is_package_installed ufw && ufw_is_active "$(LC_ALL=C ufw status 2>/dev/null)" \
-        && record_check "UFW_ACTIVE"       "PASS" "UFW active" \
-        || record_check "UFW_ACTIVE"       "FAIL" "UFW not installed or inactive"
-
-    # Brute-force protection
-    is_package_installed fail2ban && systemctl is-active --quiet fail2ban 2>/dev/null \
-        && record_check "FAIL2BAN"         "PASS" "Fail2ban active" \
-        || record_check "FAIL2BAN"         "FAIL" "Fail2ban not installed/running"
-
-    # Auto-updates
-    is_package_installed unattended-upgrades \
-        && record_check "UNATTENDED_UPGRADES" "PASS" "unattended-upgrades installed" \
-        || record_check "UNATTENDED_UPGRADES" "FAIL" "unattended-upgrades missing"
+    # Firewall, brute-force protection and automatic upgrades
+    assess_network_services
 
     # Antivirus
-    is_package_installed clamav \
-        && record_check "CLAMAV"           "PASS" "ClamAV installed" \
-        || record_check "CLAMAV"           "FAIL" "ClamAV not installed"
-
-    # Audit daemon
-    if is_package_installed auditd; then
-        if auditd_is_active; then
-            [[ -f "$AUDITD_RULES" ]] && record_check "AUDITD" "PASS" "auditd active + custom ruleset" \
-                                   || record_check "AUDITD" "FAIL" "auditd active but no custom ruleset"
-        elif ! auditd_unit_exists; then
-            record_check "AUDITD" "FAIL" "auditd package installed but service unit missing"
-        else
-            record_check "AUDITD" "FAIL" "auditd installed but not running"
-        fi
+    if ! is_package_installed clamav; then
+        record_check CLAMAV FAIL "$(ui 'ClamAV fehlt' 'ClamAV missing')"
+    elif ! systemctl is-active --quiet clamav-daemon || ! systemctl is-active --quiet clamav-freshclam; then
+        record_check CLAMAV WARN "$(ui 'ClamAV installiert. Dienst und Signaturupdates prüfen.' 'ClamAV installed. Check daemon and signature updates.')"
     else
-        record_check "AUDITD" "FAIL" "auditd not installed"
+        record_check CLAMAV PASS "clamav-daemon, clamav-freshclam"
     fi
 
-    local -a audit_cov_missing=()
-    if ! is_package_installed auditd; then
-        record_check "AUDITD_EXTENDED" "INFO" "Extended audit coverage check skipped until auditd is installed"
-    elif [[ -f "$AUDITD_RULES" ]]; then
-        grep -q '/etc/login.defs' "$AUDITD_RULES" || audit_cov_missing+=("login.defs")
-        grep -q '/etc/profile.d/' "$AUDITD_RULES" || audit_cov_missing+=("profile.d")
-        grep -q '/etc/rsyslog.d/' "$AUDITD_RULES" || audit_cov_missing+=("rsyslog")
-        grep -q 'perm_mod' "$AUDITD_RULES" || audit_cov_missing+=("perm_mod")
-        grep -q 'time_change' "$AUDITD_RULES" || audit_cov_missing+=("time_change")
-        grep -q 'identity_host' "$AUDITD_RULES" || audit_cov_missing+=("hostname")
-        grep -q '/etc/default/grub' "$AUDITD_RULES" || audit_cov_missing+=("grub")
-        if (( ${#audit_cov_missing[@]} == 0 )); then
-            record_check "AUDITD_EXTENDED" "PASS" "Extended audit coverage present"
-        else
-            record_check "AUDITD_EXTENDED" "FAIL" "auditd rules missing: ${audit_cov_missing[*]}"
-        fi
-    else
-        record_check "AUDITD_EXTENDED" "FAIL" "auditd rules file missing"
-    fi
-
-    # File integrity
-    if is_package_installed aide; then
-        aide_baseline_exists             && record_check "AIDE"         "PASS" "AIDE installed + database initialized"             || record_check "AIDE"         "FAIL" "AIDE installed but baseline missing"
-    else
-        record_check "AIDE"                "FAIL" "AIDE not installed"
-    fi
+    assess_audit
+    assess_aide
 
     # AppArmor
     if command -v aa-status >/dev/null 2>&1; then
@@ -4954,140 +3772,67 @@ run_assessment() {
         record_check "APPARMOR"            "FAIL" "AppArmor not available"
     fi
 
-    # Sysctl
-    load_sysctl_policy
-    local sysctl_fail=0 sysctl_configured_only=0
-    local -a sysctl_fails=() sysctl_configured_pending=()
-    local param desired current configured
-    for param in "${!SYSCTL_POLICY[@]}"; do
-        desired="${SYSCTL_POLICY[$param]}"
-        current=$(get_effective_sysctl_config "$param")
-        if ! sysctl_value_matches_policy "$param" "$desired" "$current"; then
-            sysctl_fail=$((sysctl_fail+1))
-            sysctl_fails+=("$param")
-            configured=$(get_persisted_sysctl_config "$param")
-            if [[ -n "$configured" ]] && sysctl_value_matches_policy "$param" "$desired" "$configured"; then
-                sysctl_configured_only=$((sysctl_configured_only+1))
-                sysctl_configured_pending+=("${param}=${current:-unset} (want ${desired}; configured ${configured})")
-            fi
-        fi
+    # Sysctl and core dump policy
+    assess_kernel_policy
+
+    local mountpoint opts problems=0
+    for mountpoint in /tmp /dev/shm /var/tmp; do
+        opts=$(findmnt -rn -T "$mountpoint" -o OPTIONS 2>/dev/null || true)
+        [[ ,$opts, == *,noexec,* && ,$opts, == *,nosuid,* && ,$opts, == *,nodev,* ]] || (( ++problems ))
     done
-    if (( sysctl_fail == 0 )); then
-        record_check "SYSCTL" "PASS" "All critical sysctl parameters hardened"
-    elif (( sysctl_fail == sysctl_configured_only )) && (( sysctl_fail > 0 )); then
-        record_check "SYSCTL" "INFO" "${sysctl_fail} sysctl param(s) configured but not active yet: $(format_sysctl_findings "${sysctl_configured_pending[@]}")"
+    if (( problems )); then
+        record_check FSTAB_HARDENING FAIL "$problems · $(ui 'Mounts prüfen' 'Review mounts') /tmp /dev/shm /var/tmp"
     else
-        local -a sysctl_details=()
-        for param in "${sysctl_fails[@]}"; do
-            desired="${SYSCTL_POLICY[$param]}"
-            current=$(get_effective_sysctl_config "$param")
-            configured=$(get_persisted_sysctl_config "$param")
-            if [[ -n "$configured" ]]; then
-                sysctl_details+=("${param}=${current:-unset} (want ${desired}; configured ${configured})")
-            else
-                sysctl_details+=("${param}=${current:-unset} (want ${desired}; not configured)")
-            fi
-        done
-        record_check "SYSCTL" "FAIL" "${sysctl_fail} sysctl param(s) not hardened: $(format_sysctl_findings "${sysctl_details[@]}")"
+        record_check FSTAB_HARDENING PASS "/tmp /dev/shm /var/tmp · noexec,nosuid,nodev"
     fi
-
-    # Core dumps
-    local core_sysctl core_configured core_limits=false core_msg
-    core_sysctl=$(get_effective_sysctl_config "fs.suid_dumpable")
-    core_configured=$(get_persisted_sysctl_config "fs.suid_dumpable")
-    grep -qE '^\s*\*\s+hard\s+core\s+0' /etc/security/limits.conf /etc/security/limits.d/*.conf 2>/dev/null && core_limits=true
-    if [[ "$core_sysctl" == "0" ]] && $core_limits; then
-        record_check "CORE_DUMPS" "PASS" "Core dumps disabled (limits + fs.suid_dumpable=0)"
-    elif [[ "$core_sysctl" != "0" ]] && [[ "$core_configured" == "0" ]] && $core_limits; then
-        record_check "CORE_DUMPS" "INFO" "Core dump limits are present and fs.suid_dumpable is configured to 0, but runtime is still ${core_sysctl:-not_set}"
-    else
-        core_msg="Core dumps not fully disabled"
-        if $core_limits; then
-            core_msg+="; limits hard core 0 present"
-        else
-            core_msg+="; hard core 0 limit missing"
-        fi
-        if [[ -n "$core_configured" ]]; then
-            core_msg+="; fs.suid_dumpable=${core_sysctl:-not_set} (configured ${core_configured})"
-        else
-            core_msg+="; fs.suid_dumpable=${core_sysctl:-not_set}"
-        fi
-        record_check "CORE_DUMPS" "FAIL" "$core_msg"
-    fi
-
-    # Filesystem hardening
-    local fstab_issues=0
-    for mountpoint in /tmp /dev/shm; do
-        if grep -qE "^\S+\s+${mountpoint}\s" /proc/mounts 2>/dev/null; then
-            local opts opt
-            opts=$(grep -E "^\S+\s+${mountpoint}\s" /proc/mounts | awk '{print $4}')
-            for opt in noexec nosuid nodev; do
-                echo "$opts" | grep -q "$opt" || fstab_issues=$((fstab_issues+1))
-            done
-        fi
-    done
-    (( fstab_issues == 0 )) \
-        && record_check "FSTAB_HARDENING"  "PASS" "/tmp + /dev/shm: noexec,nosuid,nodev" \
-        || record_check "FSTAB_HARDENING"  "FAIL" "${fstab_issues} mount option(s) missing on /tmp or /dev/shm"
-
     # Kernel modules
-    [[ -f "$MODPROBE_BLACKLIST" ]] \
-        && record_check "MODULE_BLACKLIST" "PASS" "Module blacklist in place" \
-        || record_check "MODULE_BLACKLIST" "FAIL" "No kernel module blacklist"
-
-    # PAM pwquality
-    is_package_installed libpam-pwquality \
-        && record_check "PAM_PWQUALITY"    "PASS" "libpam-pwquality installed" \
-        || record_check "PAM_PWQUALITY"    "FAIL" "libpam-pwquality not installed"
-
-    # PAM faillock
-    if grep -qE '^\s*deny\s*=\s*[1-9]' "$FAILLOCK_CONF" 2>/dev/null; then
-        record_check "PAM_FAILLOCK"        "PASS" "pam_faillock configured via faillock.conf"
-    elif grep -Rqs "pam_faillock\.so" /etc/pam.d/common-auth /etc/pam.d/common-account 2>/dev/null; then
-        record_check "PAM_FAILLOCK"        "PASS" "pam_faillock present in PAM stack"
+    if [[ ! -s $MODPROBE_BLACKLIST ]]; then
+        record_check MODULE_BLACKLIST FAIL "$(ui 'Keine Sperrliste des Skripts vorhanden' 'Script module policy not configured')"
+    elif ! grep -Eq '^install [[:alnum:]_-]+ /bin/(true|false)$' "$MODPROBE_BLACKLIST"; then
+        record_check MODULE_BLACKLIST WARN "$(ui 'Modulregeln manuell prüfen' 'Review module rules manually')"
     else
-        record_check "PAM_FAILLOCK"        "FAIL" "pam_faillock not configured"
+        record_check MODULE_BLACKLIST PASS "$(ui 'Sperrregeln konfiguriert' 'Module restrictions configured')"
     fi
 
-    # Root lock
-    passwd -S root 2>/dev/null | awk '{print $2}' | grep -q '^L' \
-        && record_check "ROOT_LOCKED"      "PASS" "root account locked" \
-        || record_check "ROOT_LOCKED"      "FAIL" "root account not locked"
+    # PAM pwquality, faillock and root password
+    assess_pam_access
 
     # Banner
-    [[ -s "$BANNER_FILE" ]] && grep -qi "authorized" "$BANNER_FILE" 2>/dev/null \
-        && record_check "LOGIN_BANNER"     "PASS" "Login banner configured" \
-        || record_check "LOGIN_BANNER"     "FAIL" "Login banner missing"
-
-    # sudoers tty tickets
-    sudoers_has_tty_tickets         && record_check "SUDOERS_TTY"      "PASS" "tty_tickets configured"         || record_check "SUDOERS_TTY"      "FAIL" "tty_tickets not set"
-
-    # System-wide default umask
-    local login_umask systemd_system_umask systemd_user_umask profile_hook_state
-    login_umask=$(awk '$1 == "UMASK" {print $2}' "$LOGIN_DEFS_FILE" 2>/dev/null | tail -n 1)
-    systemd_system_umask=$(get_systemd_default_umask_from_file "$SYSTEM_UMASK_SYSTEMD_DROPIN" 2>/dev/null || true)
-    systemd_user_umask=$(get_systemd_default_umask_from_file "$USER_UMASK_SYSTEMD_DROPIN" 2>/dev/null || true)
-    interactive_umask_shell_hook_present && profile_hook_state="present" || profile_hook_state="missing"
-    if octal_umask_is_restrictive_enough "$login_umask"        && octal_umask_is_restrictive_enough "$systemd_system_umask"        && octal_umask_is_restrictive_enough "$systemd_user_umask"        && interactive_umask_shell_hook_present; then
-        record_check "LOGIN_UMASK" "PASS" "System-wide default umask hardened (login.defs=${login_umask}, systemd-system=${systemd_system_umask}, systemd-user=${systemd_user_umask})"
+    local banner
+    if ! banner=$(get_effective_sshd_config Banner); then
+        record_check LOGIN_BANNER WARN "$(ui 'SSH-Hinweis nicht prüfbar' 'Cannot check SSH banner')"
+    elif [[ $banner == /* && -s $banner && -f $banner ]]; then
+        record_check LOGIN_BANNER PASS "$banner"
     else
-        record_check "LOGIN_UMASK" "FAIL" "System-wide default umask incomplete (login.defs=${login_umask:-unset}, shell-hook=${profile_hook_state}, systemd-system=${systemd_system_umask:-unset}, systemd-user=${systemd_user_umask:-unset})"
+        record_check LOGIN_BANNER FAIL "$(ui 'Kein aktiver SSH-Hinweis' 'No active SSH banner')"
     fi
 
-    # SUID/SGID inventory baseline
-    if [[ -x "$SUID_SGID_AUDIT_SCRIPT" && -s "$SUID_SGID_AUDIT_BASELINE" && -f "$SUID_SGID_AUDIT_CRON" ]]; then
-        record_check "SUID_SGID_BASELINE" "PASS" "SUID/SGID inventory baseline + daily audit present"
+    # sudoers tty tickets
+    if sudoers_has_tty_tickets; then
+        record_check SUDOERS_TTY PASS "$(ui 'sudo-Bestätigung pro Terminal konfiguriert' 'Per-terminal sudo tickets configured')"
     else
-        record_check "SUID_SGID_BASELINE" "FAIL" "SUID/SGID inventory baseline missing"
+        record_check SUDOERS_TTY FAIL "$(ui 'Keine explizite sudo-Vorgabe pro Terminal erkannt' 'No explicit per-terminal sudo policy found')"
+    fi
+
+    assess_umask
+    # SUID/SGID inventory baseline
+    if [[ -x "$SUID_SGID_AUDIT_SCRIPT" && -s "$SUID_SGID_AUDIT_BASELINE" && -x "$SUID_SGID_AUDIT_CRON" ]] && grep -Fq "$SUID_SGID_AUDIT_SCRIPT" "$SUID_SGID_AUDIT_CRON"; then
+        if systemctl is-active --quiet cron; then
+            record_check SUID_SGID_BASELINE PASS "$(ui 'SUID/SGID-Referenz und tägliche Prüfung eingerichtet' 'SUID/SGID baseline and daily audit configured')"
+        else
+            record_check SUID_SGID_BASELINE WARN "$(ui 'Referenz vorhanden. Zeitsteuerung von cron.daily prüfen.' 'Baseline present. Check cron.daily scheduling.')"
+        fi
+    else
+        record_check "SUID_SGID_BASELINE" "FAIL" "$(ui 'SUID/SGID-Referenz oder täglicher Vergleich fehlt' 'SUID/SGID baseline or daily audit missing')"
     fi
 
     # NTP
     if systemctl is-active --quiet systemd-timesyncd 2>/dev/null || \
        systemctl is-active --quiet chrony 2>/dev/null || \
        systemctl is-active --quiet ntp 2>/dev/null; then
-        record_check "NTP"                 "PASS" "NTP service active"
+        record_check "NTP"                 "PASS" "$(ui 'Zeitdienst aktiv' 'NTP service active')"
     else
-        record_check "NTP"                 "FAIL" "No NTP service running"
+        record_check "NTP"                 "FAIL" "$(ui 'Kein aktiver Zeitdienst erkannt' 'No active NTP service detected')"
     fi
 }
 
@@ -5095,270 +3840,114 @@ run_assessment() {
 # PRINT ASSESSMENT REPORT
 # ============================================================================
 print_assessment_report() {
-    local green=0 yellow=0 red=0
-
-    write_compliance_report
-
-    echo
-    echo -e "${C_BOLD}${C_CYAN}╔════════════════════════════════════════════════════════════════════════════════════╗${C_RESET}"
-    echo -e "${C_BOLD}${C_CYAN}║                 SECURITY / COMPLIANCE MATRIX (ID + SEVERITY)                     ║${C_RESET}"
-    echo -e "${C_BOLD}${C_CYAN}╚════════════════════════════════════════════════════════════════════════════════════╝${C_RESET}"
-    printf "  %-14s %-8s %-8s %s
-" "CHECK-ID" "SEV" "STATUS" "DETAILS"
-    echo -e "  ${C_CYAN}$(printf '%.0s─' {1..92})${C_RESET}"
-
-    local id entry raw desc normalized color label stable severity title mode first line
-    for id in "${ASSESS_ORDER[@]}"; do
-        entry="${ASSESS_RESULTS[$id]}"
-        raw="${entry%%:*}"
-        desc="${entry#*:}"
-        normalized="$(normalize_matrix_status "$raw")"
-        stable="${ASSESS_META_STABLE_ID[$id]:-$(lookup_check_stable_id "$id")}"
-        severity="${ASSESS_META_SEVERITY[$id]:-$(lookup_check_severity "$id")}"
-        title="${ASSESS_META_TITLE[$id]:-$(lookup_check_title "$id")}"
-        mode="${ASSESS_META_MODE[$id]:-}"
-        case "$raw" in
-            EXCEPTION) color="$C_YELLOW_BOLD"; label="EXC"; yellow=$((yellow+1)) ;;
-            *)
-                case "$normalized" in
-                    GREEN)  color="$C_GREEN_BOLD";  label="GREEN"; green=$((green+1)) ;;
-                    YELLOW) color="$C_YELLOW_BOLD"; label="WARN" ; yellow=$((yellow+1)) ;;
-                    RED)    color="$C_RED_BOLD";    label="RED"  ; red=$((red+1)) ;;
-                esac
-                ;;
-        esac
-        first=true
-        while IFS= read -r line; do
-            if $first; then
-                printf "  ${color}%-14s %-8s %-8s${C_RESET} %s
-" "$stable" "$severity" "$label" "$line"
-                first=false
-            else
-                printf "  %-14s %-8s %-8s %s
-" "" "" "" "$line"
-            fi
-        done < <(printf '%s
-' "${title} — ${desc}" | fold -s -w 92)
-        if [[ -n "$mode" ]]; then
-            printf "  %-14s %-8s %-8s %s
-" "" "" "" "mode=${mode} | $(lookup_check_controls_compact "$id")"
-        else
-            printf "  %-14s %-8s %-8s %s
-" "" "" "" "$(lookup_check_controls_compact "$id")"
-        fi
-    done
-
-    echo -e "  ${C_CYAN}$(printf '%.0s─' {1..92})${C_RESET}"
-    echo
-    local total=$(( green + yellow + red ))
-    local score=0; (( (green + red) > 0 )) && score=$(( green * 100 / (green + red) ))
-
-    echo -e "  ${C_BOLD}$(tr_msg result_label):${C_RESET}  ${C_GREEN_BOLD}GREEN: ${green}${C_RESET}   ${C_YELLOW_BOLD}WARN/EXC: ${yellow}${C_RESET}   ${C_RED_BOLD}RED: ${red}${C_RESET}   (${total} Checks)"
-    echo -e "  ${C_BOLD}Compliance report:${C_RESET} $COMPLIANCE_REPORT"
-    echo
-    if (( red == 0 && yellow == 0 )); then
-        echo -e "  ${C_GREEN_BOLD}$(tr_msg matrix_green)${C_RESET}"
-    elif (( red == 0 )); then
-        echo -e "  ${C_YELLOW_BOLD}Assessment completed with advisory / excepted findings only — no blocking RED findings.${C_RESET}"
-    elif (( score >= 75 )); then
-        echo -e "  ${C_YELLOW_BOLD}$(tr_msg matrix_warn_prefix) ${red} $(tr_msg matrix_warn_suffix)${C_RESET}"
-    else
-        echo -e "  ${C_RED_BOLD}$(tr_msg matrix_red_prefix) ${red} $(tr_msg matrix_red_suffix)${C_RESET}"
+    local group id raw status entry stable level title mode color label
+    local green=0 red=0 other=0
+    if ! $DRY_RUN && ! $ASSESS_ONLY && [[ ${1:-} != preview ]]; then
+        write_compliance_report || { error "$(ui 'Bericht nicht gespeichert' 'Could not save report')"; return 1; }
     fi
-    echo
+    printf '\n%-14s %-10s %-9s %s\n' ID "$(ui Risiko Severity)" Status "$(ui Ergebnis Finding)"
+    for group in RED YELLOW GREEN; do
+        for id in "${ASSESS_ORDER[@]}"; do
+            entry=${ASSESS_RESULTS[$id]}
+            raw=${entry%%:*}
+            status=$(normalize_matrix_status "$raw")
+            [[ $status == "$group" ]] || continue
+            stable=${ASSESS_META_STABLE_ID[$id]}
+            level=${ASSESS_META_SEVERITY[$id]}
+            title=${ASSESS_META_TITLE[$id]}
+            mode=${ASSESS_META_MODE[$id]}
+            case $status in
+                RED) color=$C_RED_BOLD; label=$(ui OFFEN RED); (( ++red )) ;;
+                GREEN) color=$C_GREEN; label=OK; (( ++green )); $DETAILS || continue ;;
+                *) color=$C_YELLOW; label=$raw; (( ++other )) ;;
+            esac
+            printf '%b%-14s %-10s %-9s%b %s\n' "$color" "$stable" "$level" "$label" "$C_RESET" "${entry#*:}"
+            if $DETAILS; then printf '  %s  %s %s\n' "$title" "$mode" "$(lookup_check_controls_compact "$id")"; fi
+        done
+    done
+    printf '\n%s %d  ·  %s %d  ·  OK %d\n' "$(ui Offen Red)" "$red" "$(ui Hinweise Advisory)" "$other" "$green"
+    if ! $DRY_RUN && ! $ASSESS_ONLY && [[ ${1:-} != preview ]]; then info "$(ui Bericht Report) $COMPLIANCE_REPORT"; fi
+    $DETAILS || info "$(ui 'Alle Prüfungen anzeigen mit --details' 'Show all checks with --details')"
+    return 0
 }
 
 # ============================================================================
 # SECTION 1: SSH Key Generation
 # ============================================================================
 configure_ssh_key_and_users() {
-    info "${C_BOLD}1. SSH Key Pair (Ed25519)${C_RESET}"
-    describe_action "ssh_key"
-    is_section_skipped "ssh_key" && { info "Skipped."; record_check "SSH_KEY_GEN" "SKIP" "$(section_skip_record_desc)"; echo; return 0; }
-    ask_yes_no "Execute SSH Key step?" "y" || { record_check "SSH_KEY_GEN" "SKIP" "User skipped"; echo; return 0; }
-
-    local current_user="${SUDO_USER:-$(whoami)}"
-    local user_home; user_home=$(eval echo "~$current_user")
-    local existing_count=0
-    if [[ -d "$user_home/.ssh" ]]; then
-        existing_count=$(find "$user_home/.ssh" -maxdepth 1 -type f -name "*.pub" \
-            -exec grep -Eil "ssh-ed25519" {} + 2>/dev/null | wc -l)
-        [[ -f "$user_home/.ssh/authorized_keys" ]] && \
-            existing_count=$((existing_count + $(grep -Eic "ssh-ed25519" "$user_home/.ssh/authorized_keys" 2>/dev/null || true)))
-    fi
-    (( existing_count > 0 )) && success "Found $existing_count Ed25519 key(s)." || warn "No Ed25519 key found."
-
-    ask_yes_no "Create new Ed25519 key for '$current_user'?" "y" || { section_done 1; return 0; }
-
-    local new_key_name
-    $AUTO_MODE && new_key_name="id_ed25519_$(date +%Y%m%d)" || {
-        read -rp "Key filename [id_ed25519_$(date +%Y%m%d)]: " new_key_name </dev/tty
-        new_key_name=${new_key_name:-"id_ed25519_$(date +%Y%m%d)"}
-    }
-    local key_path="$user_home/.ssh/$new_key_name"
-    local pub_key_path="${key_path}.pub"
-
-    [[ -f "$key_path" ]] && ! ask_yes_no "Key exists. Overwrite?" "n" && { section_done 1; return 0; }
-
-    local passphrase=""
-    $AUTO_MODE || {
-        local passphrase_confirm
-        while true; do
-            read -rsp "Passphrase (empty=none): " passphrase </dev/tty; echo
-            read -rsp "Confirm: " passphrase_confirm </dev/tty; echo
-            [[ "$passphrase" == "$passphrase_confirm" ]] && break
-            warn "Passphrases don't match."
-        done
-    }
-
-    run_cmd "MKDIR_SSH" mkdir -p "$user_home/.ssh"
-    run_cmd "CHMOD_SSH" chmod 700 "$user_home/.ssh"
-    run_cmd "CHOWN_SSH" chown "$current_user":"$current_user" "$user_home/.ssh"
-
-    if $DRY_RUN; then
-        dry_run_echo "ssh-keygen -q -t ed25519 -f '$key_path' -N '***'"
-        record_check "SSH_KEY_GEN" "FIXED" "DRY-RUN: Would generate $key_path"
-        section_done 1; return 0
-    fi
-
-    if sudo -u "$current_user" ssh-keygen -q -t ed25519 -f "$key_path" -N "$passphrase"; then
-        chmod 600 "$key_path"; chmod 644 "$pub_key_path"
-        chown "$current_user":"$current_user" "$key_path" "$pub_key_path"
-        log_change "SSH_KEY_GENERATED:${key_path}"
-
-        echo
-        echo -e "${C_YELLOW_BOLD}  ╔══════════════════════════════════════════════════════════════╗${C_RESET}"
-        echo -e "${C_YELLOW_BOLD}  ║  SSH Private Key erzeugt — NICHT im Terminal anzeigen!      ║${C_RESET}"
-        echo -e "${C_YELLOW_BOLD}  ╠══════════════════════════════════════════════════════════════╣${C_RESET}"
-        echo -e "${C_YELLOW_BOLD}  ║  Private Key: ${C_CYAN}${key_path}${C_RESET}"
-        echo -e "${C_YELLOW_BOLD}  ║  Public Key:  ${pub_key_path}${C_RESET}"
-        echo -e "${C_YELLOW_BOLD}  ║${C_RESET}"
-        echo -e "${C_YELLOW_BOLD}  ║  Auf lokalen Rechner kopieren:${C_RESET}"
-        echo -e "${C_YELLOW_BOLD}  ║  ${C_CYAN}scp root@<server>:${key_path} ~/.ssh/${new_key_name}${C_RESET}"
-        echo -e "${C_YELLOW_BOLD}  ╚══════════════════════════════════════════════════════════════╝${C_RESET}"
-        echo
-
-        # authorized_keys
-        local authorized_keys_path="$user_home/.ssh/authorized_keys"
-        sudo -u "$current_user" test -f "$authorized_keys_path" || {
-            sudo -u "$current_user" touch "$authorized_keys_path"
-            sudo -u "$current_user" chmod 600 "$authorized_keys_path"
-        }
-        local pub_content; pub_content=$(cat "$pub_key_path")
-        sudo -u "$current_user" grep -Fq -- "$pub_content" "$authorized_keys_path" 2>/dev/null \
-            && success "Public key already in authorized_keys." \
-            || echo "$pub_content" | sudo -u "$current_user" tee -a "$authorized_keys_path" >/dev/null \
-            && success "Public key added to authorized_keys."
-        [[ -n "$passphrase" ]] && warn "Passphrase sicher aufbewahren!"
-        record_check "SSH_KEY_GEN" "FIXED" "Ed25519 key: $key_path"
-    else
-        error "Key generation failed."
-        record_check "SSH_KEY_GEN" "FAIL" "Key generation failed"
-    fi
-    section_done 1
+    is_section_skipped ssh_key && return 0
+    check_read_only SSH_KEY_GEN && return 0
+    access_admin_ready || return 0
+    describe_action ssh_key
+    info "$(ui 'Schlüssel auf dem Client erzeugen. Der private Schlüssel bleibt dort.' 'Generate the key on your client. Keep the private key there.')"
+    printf '  ssh-keygen -t ed25519\n  ssh-copy-id -i ~/.ssh/id_ed25519.pub %s@SERVER\n' "$SUDO_USER"
+    $DRY_RUN && { dry_run_echo "Import public key for $SUDO_USER"; return 0; }
+    ask_yes_no "$(ui 'Statt ssh-copy-id hier einen öffentlichen Ed25519-Schlüssel einfügen?' 'Paste an Ed25519 public key here instead of using ssh-copy-id?')" n || return 0
+    local pub fingerprint home
+    read_tty -rp "ssh-ed25519 … > " pub
+    [[ "$pub" =~ ^ssh-ed25519[[:space:]]+[a-zA-Z0-9+/=]+([[:space:]].*)?$ ]] || return 1
+    # Strip comments and display only the fingerprint.
+    pub=$(awk '{print $1, $2}' <<< "$pub")
+    fingerprint=$(ssh-keygen -lf /dev/stdin <<< "$pub") || return 1
+    info "$fingerprint"
+    ask_yes_no "$(ui 'Stimmt der Fingerabdruck mit dem Client überein? Schlüssel hinzufügen?' 'Does the fingerprint match your client? Add this key?')" n || return 0
+    home=$(resolve_user_home_dir "$SUDO_USER") || return 1
+    [[ "$home" == /* ]] || return 1
+    # Never open an administrator-controlled home for writes as root.
+    runuser -u "$SUDO_USER" -- /bin/bash -c '
+        set -eu
+        umask 077
+        cd -- "$1"
+        [[ ! -L .ssh && ! -L .ssh/authorized_keys ]]
+        mkdir -p .ssh
+        file=.ssh/authorized_keys
+        [[ ! -e "$file" || -f "$file" ]]
+        if [[ -f "$file" ]] && grep -Fq -- "$2" "$file"; then
+            echo "Key already present" >&2
+            exit 0
+        fi
+        printf "\n%s\n" "$2" >> "$file"
+    ' _ "$home" "$pub" || return 1
+    txlog MANUAL "authorized_keys ($SUDO_USER)" || return 1
+    log_change "SSH_PUBLIC_KEY_IMPORT:$SUDO_USER"
+    assess_ssh_admin_key
+    warn "$(ui 'Neue Schlüsselanmeldung in einem zweiten Terminal testen. Schlüssel werden beim Rückbau bewusst beibehalten.' 'Test a new key login in a separate terminal. Rollback deliberately retains authorized keys.')"
 }
+
 
 # ============================================================================
 # SECTION 2: Unattended Upgrades
 # ============================================================================
 configure_unattended_upgrades() {
-    info "${C_BOLD}2. Unattended Upgrades${C_RESET}"
-    describe_action "upgrades"
-    is_section_skipped "upgrades" && { info "Skipped."; echo; return 0; }
-
-    local policy_diff
-    policy_diff=$(unattended_upgrades_policy_diff 2>/dev/null || true)
-    if [[ -z "$policy_diff" ]]; then
-        success "Existing unattended-upgrades configuration already matches script recommendations."
-        record_check "UNATTENDED_UPGRADES" "PASS" "Already aligned with script recommendations"
-        section_done 2
-        return 0
-    fi
-    [[ "$policy_diff" != "package missing" ]] && warn "Current unattended-upgrades setup differs from script recommendations: $policy_diff"
-    ask_yes_no "Configure Unattended Upgrades?" "y" || { echo; return 0; }
-
-    local pkg="unattended-upgrades"
-    local config_file="/etc/apt/apt.conf.d/50unattended-upgrades"
-    local periodic_file="/etc/apt/apt.conf.d/20auto-upgrades"
-
-    local distro_id distro_codename
-    command -v lsb_release &>/dev/null \
-        && { distro_id=$(lsb_release -is); distro_codename=$(lsb_release -cs); } \
-        || {
-            distro_id=$(grep '^ID=' /etc/os-release | cut -d= -f2 | tr -d '"')
-            distro_id="${distro_id^}"
-            distro_codename=$(grep '^VERSION_CODENAME=' /etc/os-release | cut -d= -f2 | tr -d '"')
-        }
-    [[ -z "$distro_id" || -z "$distro_codename" ]] && { error "Cannot determine distro."; return 1; }
-    info "Detected: $distro_id $distro_codename"
-
-    ensure_packages_installed "$pkg" || return 0
-
-    # Periodic
-    if [[ ! -f "$periodic_file" ]] || \
-       ! grep -qE '^\s*APT::Periodic::Update-Package-Lists\s*"1"\s*;' "$periodic_file" || \
-       ! grep -qE '^\s*APT::Periodic::Unattended-Upgrade\s*"1"\s*;' "$periodic_file"; then
-        describe_detail "upgrades_periodic"
-        ask_yes_no "Apply recommended periodic settings?" "y" && {
-            backup_file "$periodic_file"
-            run_shell "WRITE_FILE:$periodic_file" \
-                "printf 'APT::Periodic::Update-Package-Lists \"1\";\nAPT::Periodic::Unattended-Upgrade \"1\";\n' > '$periodic_file'" \
-                && success "'$periodic_file' configured." || { error "Failed."; restore_file "$periodic_file"; }
-        }
-    else success "'$periodic_file' already correct."; fi
-
-    [[ ! -f "$config_file" ]] && { error "Config '$config_file' not found!"; return 1; }
-
-    local temp_file; temp_file=$(mktemp_tracked)
-    cp "$config_file" "$temp_file"
-    local changes_made=false
-
-    declare -A desired_params=(
-        ["Unattended-Upgrade::AutoFixInterruptedDpkg"]="true"
-        ["Unattended-Upgrade::MinimalSteps"]="true"
-        ["Unattended-Upgrade::MailReport"]="on-change"
-        ["Unattended-Upgrade::Remove-Unused-Kernel-Packages"]="true"
-        ["Unattended-Upgrade::Remove-New-Unused-Dependencies"]="true"
-        ["Unattended-Upgrade::Remove-Unused-Dependencies"]="true"
-        ["Unattended-Upgrade::Automatic-Reboot"]="true"
-        ["Unattended-Upgrade::Automatic-Reboot-WithUsers"]="false"
-        ["Unattended-Upgrade::Automatic-Reboot-Time"]="02:00"
-    )
-
-    local key value current_line
-    for key in "${!desired_params[@]}"; do
-        value="${desired_params[$key]}"
-        current_line=$(grep -E "^\s*(//\s*)?${key}\s+" "$temp_file" || true)
-        if [[ -n "$current_line" ]]; then
-            [[ "$current_line" =~ ^\s*// ]] || \
-                [[ "$(echo "$current_line" | sed -E 's/.*"([^"]*)"[^"]*$/\1/')" == "$value" ]] && {
-                success "  $key already correct."; continue; }
-            sed -i -E "s|^\s*(//\s*)?${key}\s+.*|${key} \"${value}\";|" "$temp_file"
-            changes_made=true
-        else
-            echo "${key} \"${value}\";" >> "$temp_file"; changes_made=true
+    is_section_skipped "upgrades" && return 0
+    check_read_only UNATTENDED_UPGRADES && return 0
+    local diff timer candidate target="/etc/apt/apt.conf.d/99security-script"
+    diff=$(unattended_upgrades_policy_diff)
+    [[ -n "$diff" ]] || return 0
+    info "$(ui 'Automatische APT-Updates' 'Automatic APT upgrades') — ${diff//$'\n'/, }"
+    ask_yes_no "$(ui 'Tägliche Updates aktivieren und vorhandene Neustartregeln beibehalten?' 'Enable daily updates and keep existing reboot settings?')" y || return 0
+    ensure_packages_installed unattended-upgrades || return 1
+    candidate=$(mktemp_tracked) || return 1
+    {
+        echo 'APT::Periodic::Enable "1";'
+        echo 'APT::Periodic::Update-Package-Lists "1";'
+        echo 'APT::Periodic::Unattended-Upgrade "1";'
+        if [[ -n "${AUTO_ADMIN_EMAIL:-}" ]] && validate_email "$AUTO_ADMIN_EMAIL"; then
+            printf 'Unattended-Upgrade::Mail "%s";\n' "$AUTO_ADMIN_EMAIL"
         fi
-        success "  $key -> $value"
+    } > "$candidate" || return 1
+    install_policy_file "$target" "$candidate" || return 1
+    for timer in apt-daily.timer apt-daily-upgrade.timer; do
+        if ! systemctl is-enabled --quiet "$timer" || ! systemctl is-active --quiet "$timer"; then
+            $DRY_RUN || backup_service "$timer" || return 1
+            run_cmd "SERVICE_ENABLED:$timer" systemctl enable --now "$timer" || return 1
+        fi
     done
-
-    $AUTO_MODE && [[ -n "${AUTO_ADMIN_EMAIL:-}" ]] && {
-        local mk="Unattended-Upgrade::Mail"
-        grep -qE "^\s*(//\s*)?${mk}\s+" "$temp_file" \
-            && sed -i -E "s|^\s*(//\s*)?${mk}\s+.*|${mk} \"${AUTO_ADMIN_EMAIL}\";|" "$temp_file" \
-            || echo "${mk} \"${AUTO_ADMIN_EMAIL}\";" >> "$temp_file"
-        changes_made=true
-    }
-
-    if $changes_made; then
-        backup_file "$config_file" || return 1
-        $DRY_RUN && dry_run_echo "Apply changes to $config_file" \
-            || { mv "$temp_file" "$config_file" && chmod 644 "$config_file" \
-                && success "Applied to $config_file." \
-                && log_change "APPLY_CONFIG:$config_file" \
-                && record_check "UNATTENDED_UPGRADES" "FIXED" "unattended-upgrades configured" \
-                || { error "Failed!"; restore_file "$config_file"; }; }
-    else
-        success "No changes needed."; record_check "UNATTENDED_UPGRADES" "PASS" "Already configured"
+    $DRY_RUN && return 0
+    diff=$(unattended_upgrades_policy_diff)
+    if [[ -n "$diff" ]]; then
+        error "$(ui 'APT-Überprüfung fehlgeschlagen' 'APT verification failed') — ${diff//$'\n'/, }"
+        return 1
     fi
     section_done 2
 }
@@ -5367,955 +3956,614 @@ configure_unattended_upgrades() {
 # SECTION 3: MSMTP
 # ============================================================================
 configure_msmtp() {
-    info "${C_BOLD}3. MSMTP Mail Notifications${C_RESET}"
-    describe_action "msmtp"
-    is_section_skipped "msmtp" && { info "Skipped."; echo; return 0; }
-    ask_yes_no "Setup MSMTP?" "y" || { echo; return 0; }
-
-    local target_user="${SUDO_USER:-$USER}" config_owner user_home config_file_path
-    $AUTO_MODE && config_owner="$target_user" || {
-        read -rp "MSMTP for user [$target_user]: " config_owner </dev/tty
-        config_owner=${config_owner:-$target_user}
-    }
-    user_home=$(eval echo "~$config_owner")
-    [[ -d "$user_home" ]] || { error "Home dir not found for '$config_owner'."; return 1; }
-    config_file_path="$user_home/.msmtprc"
-
-    ensure_packages_installed "msmtp" "msmtp-mta" || return 0
-
-    local do_configure=false
-    [[ -f "$config_file_path" ]] \
-        && { warn "MSMTP config exists."; ask_yes_no "Overwrite?" "n" && do_configure=true; } \
-        || { ask_yes_no "Setup MSMTP now?" "y" && do_configure=true; }
-    $do_configure || { section_done 3; return 0; }
-
-    local smtp_host smtp_port smtp_tls smtp_trust_file=/etc/ssl/certs/ca-certificates.crt smtp_from smtp_user smtp_password
-    if $AUTO_MODE && [[ -z "${AUTO_SMTP_HOST:-}" ]]; then warn "No SMTP host configured."; return 0; fi
-    if $AUTO_MODE && [[ -n "${AUTO_SMTP_HOST:-}" ]]; then
-        smtp_host="${AUTO_SMTP_HOST}" smtp_port="${AUTO_SMTP_PORT:-587}"
-        smtp_tls="${AUTO_SMTP_TLS:-on}" smtp_from="${AUTO_ADMIN_EMAIL:-}"
-        smtp_user="${AUTO_SMTP_USER:-$smtp_from}" smtp_password="${AUTO_SMTP_PASS:-}"
-        [[ -z "$smtp_from" || -z "$smtp_password" ]] && { warn "SMTP credentials incomplete, skipping."; section_done 3; return 0; }
-    else
-        while true; do read -rp "SMTP Host: " smtp_host </dev/tty; [[ -n "$smtp_host" ]] && break; done
-        while true; do read -rp "Port [587]: " smtp_port </dev/tty; smtp_port=${smtp_port:-587}; validate_port "$smtp_port" && break; done
-        while true; do read -rp "TLS (on/off) [on]: " smtp_tls </dev/tty; smtp_tls=${smtp_tls:-on}; [[ "$smtp_tls" =~ ^(on|off)$ ]] && break; done
-        read -rp "CA cert [/etc/ssl/certs/ca-certificates.crt]: " smtp_trust_file </dev/tty
-        smtp_trust_file=${smtp_trust_file:-/etc/ssl/certs/ca-certificates.crt}
-        while true; do read -rp "From email: " smtp_from </dev/tty; validate_email "$smtp_from" && break; done
-        while true; do read -rp "Username [$smtp_from]: " smtp_user </dev/tty; smtp_user=${smtp_user:-$smtp_from}; [[ -n "$smtp_user" ]] && break; done
-        while true; do read -rsp "Password: " smtp_password </dev/tty; echo; [[ -n "$smtp_password" ]] && break; done
-        ask_yes_no "Save?" "y" || { section_done 3; return 0; }
-    fi
-
-    local logfile_path="${user_home}/.msmtp.log"
-    local tmsmtp; tmsmtp=$(mktemp_tracked)
-    cat > "$tmsmtp" <<EOF
-# MSMTP — generated by security_script.sh v${SCRIPT_VERSION}
-defaults
-port $smtp_port
-tls $smtp_tls
-tls_trust_file $smtp_trust_file
-logfile $logfile_path
-account default
-host $smtp_host
-from $smtp_from
-auth on
-user $smtp_user
-password $smtp_password
-aliases /etc/aliases
-EOF
-    if install_managed_file "$config_file_path" "$tmsmtp" 600 "$config_owner" "$config_owner"; then
-        $DRY_RUN || { touch "$logfile_path"; chmod 600 "$logfile_path"; chown "$config_owner":"$config_owner" "$logfile_path"; }
-        success "MSMTP configured."
-    fi
-    section_done 3
+    describe_action msmtp
+    if $DRY_RUN; then dry_run_echo 'msmtp · /etc/msmtprc (0600)'; return 0; fi
+    if ! ask_yes_no "$(ui 'Systemweites msmtp mit TLS einrichten?' 'Configure system msmtp with TLS?')" n; then return 0; fi
+    local host port from user password cfg
+    read_tty -rp 'SMTP Host ' host
+    read_tty -rp 'Port [587] ' port
+    read_tty -rp "$(ui Absender From) " from
+    read_tty -rp "$(ui Benutzer User) [$from] " user
+    read_tty -rsp "$(ui Passwort Password) " password
+    echo
+    port=${port:-587}
+    user=${user:-$from}
+    [[ $host =~ ^[a-zA-Z0-9.-]+$ && -n $password && $user != *[[:space:]]* ]] && validate_port "$port" && validate_email "$from" || return 1
+    if [[ -e /etc/msmtprc ]] && ! ask_yes_no "$(ui 'Bestehende Konfiguration ersetzen?' 'Replace current configuration?')" n; then return 0; fi
+    ensure_packages_installed msmtp || return 1
+    cfg=$(mktemp_tracked) || return 1
+    printf 'account default\nhost %s\nport %s\nfrom %s\nauth on\ntls on\nuser %s\npassword %s\n' "$host" "$port" "$from" "$user" "$password" >"$cfg"
+    if [[ $port == 465 ]]; then echo 'tls_starttls off' >>"$cfg"; fi
+    install_managed_file /etc/msmtprc "$cfg" 600 || [[ $? == 1 ]]
 }
 
 # ============================================================================
 # SECTION 4a: SSH Hardening
 # ============================================================================
-configure_ssh_hardening() {
-    info "${C_BOLD}4a. SSH Hardening${C_RESET}"
-    describe_action "ssh_hardening"
-    is_section_skipped "ssh_hardening" && { info "Skipped."; echo; return 0; }
-
-    local rec_delta_mode=false
-    $INTERACTIVE_RECOMMENDED_MODE && rec_delta_mode=true
-
-    local ssh_root_red=false ssh_pass_red=false ssh_x11_red=false ssh_agent_red=false ssh_tcp_red=false ssh_grace_red=false ssh_maxauth_red=false ssh_crypto_red=false
-    section_check_is_red "SSH_ROOT_LOGIN"    && ssh_root_red=true
-    section_check_is_red "SSH_PASSWORD_AUTH" && ssh_pass_red=true
-    section_check_is_red "SSH_X11"           && ssh_x11_red=true
-    section_check_is_red "SSH_AGENT_FWD"     && ssh_agent_red=true
-    section_check_is_red "SSH_TCP_FWD"       && ssh_tcp_red=true
-    section_check_is_red "SSH_GRACE_TIME"    && ssh_grace_red=true
-    section_check_is_red "SSH_MAX_AUTH"      && ssh_maxauth_red=true
-    section_check_is_red "SSH_CRYPTO_POLICY" && ssh_crypto_red=true
-
-    local noncrypto_ssh_pending=false any_ssh_pending=false
-    $ssh_root_red    && noncrypto_ssh_pending=true
-    $ssh_pass_red    && noncrypto_ssh_pending=true
-    $ssh_x11_red     && noncrypto_ssh_pending=true
-    $ssh_agent_red   && noncrypto_ssh_pending=true
-    $ssh_tcp_red     && noncrypto_ssh_pending=true
-    $ssh_grace_red   && noncrypto_ssh_pending=true
-    $ssh_maxauth_red && noncrypto_ssh_pending=true
-    $noncrypto_ssh_pending && any_ssh_pending=true
-    $ssh_crypto_red && any_ssh_pending=true
-
-    if $rec_delta_mode && ! $any_ssh_pending; then
-        success "No pending SSH findings for recommended mode."
-        echo
-        return 0
-    fi
-
-    if $rec_delta_mode; then
-        if $ssh_crypto_red && ! $noncrypto_ssh_pending; then
-            :
-        else
-            ask_yes_no "Apply remaining SSH hardening findings?" "y" || { echo; return 0; }
-            mark_section_executed
+access_apply_files() {
+    local kind="$1" target temp mode res
+    shift
+    local -a access_pairs=() targets=()
+    while (( $# >= 2 )); do
+        target="$1"; temp="$2"; shift 2
+        [[ -s "$temp" && ! -L "$target" ]] || return 1
+        cmp -s "$temp" "$target" && continue
+        if $DRY_RUN; then
+            show_diff_preview "$target" "$temp"
+            record_dry_run_action "Update $target"
         fi
-    else
-        ask_yes_no "Execute SSH Hardening?" "y" || { echo; return 0; }
-        mark_section_executed
-    fi
-
-    local ssh_config="/etc/ssh/sshd_config" sshd_needs_restart=false
-    local ssh_dropin_dir
-    ssh_dropin_dir="$(dirname "$SSHD_HARDENING_DROPIN")"
-
-    # AllowUsers is intentionally excluded from recommended delta mode because
-    # it is an environment-specific access control decision, not a minimum baseline finding.
-    if ! $AUTO_MODE && ! $INTERACTIVE_RECOMMENDED_MODE; then
-        describe_detail "ssh_allowusers"
-        ask_yes_no "Configure AllowUsers?" "n" && {
-            local suggested target_users
-            suggested=$(awk -F: '$3 >= 1000 && $3 < 65534 { print $1; exit }' /etc/passwd)
-            read -rp "SSH users (suggestion: ${suggested:-admin}, empty=skip): " target_users </dev/tty
-            if [[ -n "$target_users" ]]; then
-                local all_exist=true u
-                for u in $target_users; do id "$u" &>/dev/null || { error "User '$u' not found."; all_exist=false; }; done
-                $all_exist && { describe_detail "ssh_allowusers"; ask_yes_no "Set AllowUsers='$target_users'?" "y"; } && {
-                    backup_file "$ssh_config"
-                    local tc; tc=$(mktemp_tracked); cp "$ssh_config" "$tc"
-                    set_sshd_param "AllowUsers" "$target_users" "$tc" || true
-                    apply_sshd_config "$tc" && { log_change "AllowUsers:$target_users"; sshd_needs_restart=true; }
-                }
-            fi
-        }
-    elif [[ -n "${AUTO_ALLOW_USERS:-}" ]]; then
-        backup_file "$ssh_config"
-        local tc; tc=$(mktemp_tracked); cp "$ssh_config" "$tc"
-        set_sshd_param "AllowUsers" "$AUTO_ALLOW_USERS" "$tc" || true
-        apply_sshd_config "$tc" && { log_change "AllowUsers:$AUTO_ALLOW_USERS"; sshd_needs_restart=true; }
-    fi
-
-    declare -A ssh_recommendations=(
-        ["PermitRootLogin"]="prohibit-password"
-        ["PasswordAuthentication"]="no"
-        ["ChallengeResponseAuthentication"]="no"
-        ["UsePAM"]="yes"
-        ["X11Forwarding"]="no"
-        ["AllowAgentForwarding"]="no"
-        ["AllowTcpForwarding"]="no"
-        ["LoginGraceTime"]="30"
-        ["MaxAuthTries"]="3"
-        ["MaxSessions"]="2"
-        ["PermitUserEnvironment"]="no"
-        ["ClientAliveInterval"]="300"
-        ["ClientAliveCountMax"]="2"
-        ["PrintLastLog"]="yes"
-    )
-
-    local check_user="${SUDO_USER:-$(whoami)}"
-    local check_home; check_home=$(eval echo "~$check_user")
-    local key_count=0
-    # A local .pub file alone does not establish a working remote login.
-    if [[ -r "$check_home/.ssh/authorized_keys" ]] &&
-       grep -Eq '^[[:space:]]*(ssh-ed25519|ssh-rsa|ecdsa-sha2-[^[:space:]]+)[[:space:]]+' "$check_home/.ssh/authorized_keys"; then
-        key_count=1
-    fi
-
-    local auth_methods_current ssh_uses_kbi=false
-    auth_methods_current=$(get_effective_sshd_config "AuthenticationMethods" 2>/dev/null || true)
-    if ssh_uses_keyboard_interactive; then
-        ssh_uses_kbi=true
-        ssh_recommendations["ChallengeResponseAuthentication"]="yes"
-        ssh_recommendations["KbdInteractiveAuthentication"]="yes"
-        warn "SSH 2FA / keyboard-interactive detected via AuthenticationMethods='${auth_methods_current:-<empty>}' — keeping ChallengeResponseAuthentication/KbdInteractiveAuthentication enabled."
-    fi
-
-    local ssh_crypto_policy_default="off"
-    $INTERACTIVE_RECOMMENDED_MODE && ssh_crypto_policy_default="strict"
-    [[ "$ACTIVE_PROFILE" == "strict" && "$ssh_crypto_policy_default" == "off" ]] && ssh_crypto_policy_default="strict"
-    local ssh_crypto_policy_mode="${AUTO_SSH_CRYPTO_POLICY:-$ssh_crypto_policy_default}"
-    if ! $AUTO_MODE; then
-        echo
-        info "Optional Mil/Gov enhancement: explicit SSH crypto policy pinning."
-        info "This only affects SSH client compatibility, not web services such as Nextcloud, Caddy or AdGuard Home."
-        if $rec_delta_mode && $ssh_crypto_red && ! $noncrypto_ssh_pending; then
-            info "The recommended SSH crypto policy pins a strict SSH algorithm set for Ciphers, MACs and KEX. This is closer to a Mil/Gov-oriented baseline, but can break older SSH clients."
-            info "Choose 'yes' to apply the recommended 'strict' policy. Choose 'no' to leave the current SSH crypto settings unchanged."
-            if ask_yes_no "Apply recommended SSH crypto policy ('strict')?" "y"; then
-                ssh_crypto_policy_mode="strict"
-                mark_section_executed
-            else
-                ssh_crypto_policy_mode="off"
-            fi
-        else
-            $INTERACTIVE_RECOMMENDED_MODE && info "Recommended mode default: 'strict' (stronger Mil/Gov-style baseline for current OpenSSH clients)."
-            info "'strict' is the strongest built-in baseline and may break older SSH clients. 'modern' is slightly more compatible, 'fips-compatible' is for FIPS-oriented environments."
-            read -rp "SSH crypto policy [off/strict/modern/fips-compatible] (default: ${ssh_crypto_policy_default}): " ssh_crypto_policy_mode </dev/tty
-        fi
-        ssh_crypto_policy_mode="${ssh_crypto_policy_mode:-$ssh_crypto_policy_default}"
-    fi
-    case "$(echo "$ssh_crypto_policy_mode" | tr '[:upper:]' '[:lower:]')" in
-        "") ssh_crypto_policy_mode="$ssh_crypto_policy_default" ;;
-        y|yes) ssh_crypto_policy_mode="$ssh_crypto_policy_default" ;;
-        n|no) ssh_crypto_policy_mode="off" ;;
-        off|strict|modern|fips-compatible) ssh_crypto_policy_mode="$(echo "$ssh_crypto_policy_mode" | tr '[:upper:]' '[:lower:]')" ;;
-        *) warn "Invalid SSH crypto policy '$ssh_crypto_policy_mode' — using default '$ssh_crypto_policy_default'."; ssh_crypto_policy_mode="$ssh_crypto_policy_default" ;;
-    esac
-
-    declare -A changes_to_apply=()
-    declare -A final_secure_values=()
-    local param current recommended cur_lower rec_lower ask_user default_ans related_check preserve_only
-
-    for param in "${!ssh_recommendations[@]}"; do
-        current=$(get_effective_sshd_config "$param"); recommended="${ssh_recommendations[$param]}"; ask_user=true; preserve_only=false
-        [[ -z "$current" ]] && case "$param" in
-            "PasswordAuthentication"|"ChallengeResponseAuthentication"|"KbdInteractiveAuthentication"|"AllowAgentForwarding"|"AllowTcpForwarding"|"PermitRootLogin") current="yes" ;;
-            "X11Forwarding"|"PermitUserEnvironment") current="no" ;;
-            "LoginGraceTime") current="120" ;;
-            "MaxAuthTries") current="6" ;;
-            "MaxSessions") current="10" ;;
-            "ClientAliveInterval") current="300" ;;
-            "ClientAliveCountMax") current="2" ;;
-            "PrintLastLog") current="yes" ;;
-        esac
-        cur_lower=$(echo "${current:-}" | tr '[:upper:]' '[:lower:]')
-        rec_lower=$(echo "$recommended" | tr '[:upper:]' '[:lower:]')
-
-        related_check=""
-        case "$param" in
-            PermitRootLogin) related_check="SSH_ROOT_LOGIN" ;;
-            PasswordAuthentication) related_check="SSH_PASSWORD_AUTH" ;;
-            X11Forwarding) related_check="SSH_X11" ;;
-            AllowAgentForwarding) related_check="SSH_AGENT_FWD" ;;
-            AllowTcpForwarding) related_check="SSH_TCP_FWD" ;;
-            LoginGraceTime) related_check="SSH_GRACE_TIME" ;;
-            MaxAuthTries) related_check="SSH_MAX_AUTH" ;;
-        esac
-
-        if [[ "$param" == "PermitRootLogin" ]] && [[ "$cur_lower" =~ ^(no|without-password|prohibit-password)$ ]]; then
-            success "$param already secure ($current)."
-            ask_user=false
-            final_secure_values["$param"]="$cur_lower"
-        elif [[ "$cur_lower" == "$rec_lower" ]]; then
-            success "$param already correct."
-            ask_user=false
-            final_secure_values["$param"]="$recommended"
-        fi
-
-        if $rec_delta_mode && $ask_user; then
-            if $ssh_uses_kbi && [[ "$param" =~ ^(ChallengeResponseAuthentication|KbdInteractiveAuthentication|UsePAM|PasswordAuthentication)$ ]]; then
-                preserve_only=false
-            elif [[ -z "$related_check" ]]; then
-                preserve_only=true
-            elif ! section_check_is_red "$related_check"; then
-                preserve_only=true
-            fi
-        fi
-
-        if $preserve_only; then
-            final_secure_values["$param"]="$current"
-            ask_user=false
-        fi
-
-        if $ask_user; then
-            echo -e "  ${C_BOLD}$param${C_RESET}: current='${current:-<default>}' → recommended='$recommended'"
-            case "$param" in
-                AllowUsers) describe_detail "ssh_allowusers" ;;
-                PasswordAuthentication) describe_detail "ssh_passwordauth" ;;
-                ChallengeResponseAuthentication|KbdInteractiveAuthentication) describe_detail "ssh_challengeresponse" ;;
-                AllowAgentForwarding) describe_detail "ssh_agentfwd" ;;
-                AllowTcpForwarding) describe_detail "ssh_tcpfwd" ;;
-                X11Forwarding) describe_detail "ssh_x11fwd" ;;
-                LoginGraceTime) describe_detail "ssh_logingracetime" ;;
-                MaxAuthTries) describe_detail "ssh_maxauthtries" ;;
-                MaxSessions) describe_detail "ssh_maxsessions" ;;
-                ClientAliveInterval) describe_detail "ssh_clientaliveinterval" ;;
-                ClientAliveCountMax) describe_detail "ssh_clientalivecountmax" ;;
-                PermitRootLogin) describe_detail "ssh_permitrootlogin" ;;
-                PermitUserEnvironment) describe_detail "ssh_permituserenvironment" ;;
-                PrintLastLog) describe_detail "ssh_printlastlog" ;;
-            esac
-            [[ "$param" == "PasswordAuthentication" && $key_count -eq 0 ]] && warn "$(tr_msg no_key_warning)"
-            default_ans="y"; [[ "$param" == "PasswordAuthentication" && $key_count -eq 0 ]] && default_ans="n"
-            if ask_yes_no "$(tr_msg set_recommended_prefix)$recommended$(tr_msg set_recommended_suffix)" "$default_ans"; then
-                changes_to_apply["$param"]="$recommended"
-                final_secure_values["$param"]="$recommended"
-            else
-                final_secure_values["$param"]="$current"
-            fi
-        fi
+        access_pairs+=("$target" "$temp")
+        targets+=("$target")
     done
-
-    if [[ "$ssh_crypto_policy_mode" != "off" ]]; then
-        local crypto_line key value
-        while IFS= read -r crypto_line; do
-            [[ -n "$crypto_line" ]] || continue
-            key="${crypto_line%% *}"
-            value="${crypto_line#* }"
-            final_secure_values["$key"]="$value"
-            changes_to_apply["$key"]="$value"
-        done < <(get_ssh_crypto_policy_values "$ssh_crypto_policy_mode")
-        info "SSH crypto policy selected: $ssh_crypto_policy_mode"
+    (( ${#targets[@]} )) || return 0
+    $DRY_RUN && return 0
+    access_guard_start "$kind" "${targets[@]}" || return 1
+    set -- "${access_pairs[@]}"
+    while (( $# )); do
+        target="$1"; temp="$2"; shift 2
+        mode=644
+        [[ -f "$target" ]] && mode=$(stat -c '%a' "$target")
+        [[ "$target" == /etc/ssh/* ]] && mode=600
+        install_managed_file "$target" "$temp" "$mode" && continue
+        res=$?
+        if (( res != 1 )); then access_guard_rollback; return 1; fi
+    done
+    if [[ "$kind" == ssh ]] && ! ssh_check_plan; then
+        error "$(ui 'Erwartete SSH-Einstellungen nicht wirksam. Include-Reihenfolge und Match-Regeln prüfen.' 'SSH settings did not take effect. Check Include order and Match blocks.')"
+        access_guard_rollback
+        return 1
     fi
-
-    if [[ ${#final_secure_values[@]} -gt 0 ]]; then
-        ask_yes_no "$(tr_msg save_ssh_changes)" "y" && {
-            $DRY_RUN || mkdir -p "$ssh_dropin_dir"
-            local tdrop
-            tdrop=$(mktemp_tracked)
-            {
-                echo "# SSH hardening drop-in — generated by security_script.sh v${SCRIPT_VERSION}"
-                echo "# This file intentionally overrides weaker defaults from sshd_config and sshd_config.d/*.conf"
-                echo "# Optional Mil/Gov-oriented SSH crypto policy mode: ${ssh_crypto_policy_mode}"
-                local k
-                while IFS= read -r k; do
-                    [[ -n "$k" ]] || continue
-                    [[ -n "${final_secure_values[$k]:-}" ]] || {
-                        warn "Skipping empty SSH value for '$k' to avoid invalid sshd config."
-                        continue
-                    }
-                    echo "$k ${final_secure_values[$k]}"
-                done < <(printf '%s
-' "${!final_secure_values[@]}" | sort)
-            } > "$tdrop"
-
-            backup_file "$ssh_config" || return 1
-            if install_managed_file "$SSHD_HARDENING_DROPIN" "$tdrop" 600; then
-                if $DRY_RUN; then
-                    dry_run_echo "Check Include and validate sshd before restart"
-                    return 0
-                fi
-                if normalize_sshd_include_path "$ssh_config"; then
-                    log_change "SSH_MAIN_INCLUDE:/etc/ssh/sshd_config.d/*.conf"
-                fi
-                if [[ -f "$SSHD_HARDENING_DROPIN_LEGACY" ]] && [[ "$SSHD_HARDENING_DROPIN_LEGACY" != "$SSHD_HARDENING_DROPIN" ]]; then
-                    rm -f "$SSHD_HARDENING_DROPIN_LEGACY"
-                    log_change "REMOVED_LEGACY_FILE:$SSHD_HARDENING_DROPIN_LEGACY"
-                fi
-                if ssh_dropin_validate_and_restore; then
-                    local k
-                    for k in "${!final_secure_values[@]}"; do log_change "SSH_DROPIN:$k=${final_secure_values[$k]}"; done
-                    sshd_needs_restart=true
-                    if [[ ${#changes_to_apply[@]} -gt 0 ]]; then
-                        record_check "SSH_HARDENING" "FIXED" "${#changes_to_apply[@]} parameter(s) hardened"
-                        if [[ "$ssh_crypto_policy_mode" != "off" ]]; then
-                            if [[ "$ssh_crypto_policy_mode" == "strict" ]]; then
-                            record_check "SSH_CRYPTO_POLICY" "FIXED" "Strict SSH crypto policy applied (${ssh_crypto_policy_mode})"
-                        else
-                            record_check "SSH_CRYPTO_POLICY" "INFO" "Explicit SSH crypto policy applied, but not in strict mode (${ssh_crypto_policy_mode})"
-                        fi
-                        fi
-                    else
-                        record_check "SSH_HARDENING" "PASS" "Existing secure settings normalized into managed drop-in"
-                    fi
-                else
-                    error "SSH hardening drop-in could not be validated. No restart performed."
-                    return 1
-                fi
-            else
-                [[ $? -eq 1 ]] || return 1
-                success "SSH hardening drop-in already correct."
-                record_check "SSH_HARDENING" "PASS" "All parameters already managed"
-                [[ "$ssh_crypto_policy_mode" != "off" ]] && {
-                    if [[ "$ssh_crypto_policy_mode" == "strict" ]]; then
-                        record_check "SSH_CRYPTO_POLICY" "PASS" "Strict SSH crypto policy already managed (${ssh_crypto_policy_mode})"
-                    else
-                        record_check "SSH_CRYPTO_POLICY" "INFO" "Explicit SSH crypto policy already managed, but not in strict mode (${ssh_crypto_policy_mode})"
-                    fi
-                }
-            fi
-        }
-    else
-        success "SSH already hardened."
-        record_check "SSH_HARDENING" "PASS" "All parameters correct"
-    fi
-
-    $sshd_needs_restart && restart_ssh "hardening" || true
-    if $sshd_needs_restart; then
-        local ssh_pass_after
-        ssh_pass_after=$(get_effective_sshd_config "PasswordAuthentication")
-        if [[ "$(echo "${ssh_pass_after:-yes}" | tr '[:upper:]' '[:lower:]')" != "no" ]]; then
-            warn "$(tr_msg ssh_password_still_yes) '$ssh_pass_after'. $(tr_msg check_include_files)"
-            show_sshd_setting_sources "PasswordAuthentication"
-        else
-            success "Effective SSH setting confirmed: PasswordAuthentication=no"
-        fi
-    fi
-    section_done "4a"
+    access_guard_confirm
 }
 
-# ============================================================================
-# SECTION 4b: Google 2FA
-# ============================================================================
-configure_google_2fa() {
-    info "${C_BOLD}4b. Google Authenticator 2FA${C_RESET}"
-    describe_action "twofa"
-    is_section_skipped "2fa" && { info "Skipped."; echo; return 0; }
-    $AUTO_MODE && { info "2FA needs interactive setup — skipping in auto mode."; echo; return 0; }
-    ask_yes_no "Setup Google Authenticator 2FA?" "y" || { echo; return 0; }
-    if $DRY_RUN; then dry_run_echo "Stage PAM and SSH 2FA"; return 0; fi
+ssh_check_plan() {
+    local key actual user
+    sshd -t || return 1
+    for key in "${!ssh_plan[@]}"; do
+        user="$SUDO_USER"
+        [[ "$key" == PermitRootLogin ]] && user=root
+        actual=$(get_effective_sshd_config "$key" "$user") || return 1
+        [[ "$key" == PermitRootLogin && "$actual" == without-password ]] && actual=prohibit-password
+        [[ "$actual" == "${ssh_plan[$key]}" ]] || return 1
+    done
+}
 
-    local target_user="${SUDO_USER:-$(whoami)}"
-    local user_home; user_home=$(eval echo "~$target_user")
-    [[ -f "$user_home/.google_authenticator" ]] && ! ask_yes_no "Already configured. Reconfigure?" "n" && { echo; return 0; }
-
-    ensure_packages_installed "libpam-google-authenticator" || return 1
-
-    echo "  • QR-Code mit Authenticator-App scannen"
-    echo "  • Emergency Scratch Codes sicher aufbewahren"; echo
-    $DRY_RUN && dry_run_echo "google-authenticator -t -f -d -r 3 -R 30 -w 17" \
-        || sudo -u "$target_user" google-authenticator -t -f -d -r 3 -R 30 -w 17 \
-        || { error "Google Authenticator failed."; return 1; }
-
-    local pam_file="/etc/pam.d/sshd" pam_changed=false
-    backup_file "$pam_file"
-    local tp; tp=$(mktemp_tracked); cp "$pam_file" "$tp"
-    # Keep the standard Debian/Ubuntu include chain intact. Insert the google-authenticator
-    # line directly before the common-auth include (or before the first auth line as fallback)
-    # so PAM still reaches common-auth / pam_unix.so afterwards.
-    if ! grep -q "pam_google_authenticator.so" "$tp"; then
-        if grep -q '^@include common-auth' "$tp"; then
-            sed -i '/^@include common-auth/i auth required pam_google_authenticator.so nullok' "$tp"
-        elif grep -qE '^auth\s' "$tp"; then
-            sed -i '0,/^auth\s/{s//auth required pam_google_authenticator.so nullok\n&/}' "$tp"
-        else
-            printf '%s\n' 'auth required pam_google_authenticator.so nullok' >> "$tp"
+ssh_edit_managed_dropin() {
+    local path="$1" temp="$2" key
+    if [[ -e "$path" ]]; then
+        if ! grep -Eq '^# SSH hardening drop-in .*generated by security_script' "$path" ||
+           grep -Eiq '^[[:space:]]*(Match|Include)[[:space:]]' "$path"; then
+            warn "$(ui 'Individuelle SSH-Konfiguration unverändert' 'Custom SSH configuration left unchanged') $path"
+            return 1
         fi
-        pam_changed=true
-    fi
-
-    if $pam_changed; then
-        validate_pam_file "$tp" || { error "PAM validation failed. Not applying."; return 1; }
-        $DRY_RUN && dry_run_echo "Update $pam_file" || {
-            mv "$tp" "$pam_file" && chmod 644 "$pam_file" && log_change "MODIFIED:$pam_file (2FA)"
-            sudo_smoke_test "$pam_file" || return 1
-        }
+        cp -- "$path" "$temp" || return 1
     else
-        rm -f "$tp" 2>/dev/null || true
+        printf '# SSH hardening drop-in — generated by security_script.sh\n' > "$temp" || return 1
     fi
+    while IFS= read -r key; do
+        [[ -n "$key" ]] || continue
+        if [[ "$key" == KbdInteractiveAuthentication ]]; then
+            sed -i -E '/^[[:space:]]*ChallengeResponseAuthentication[[:space:]]/Id' "$temp" || return 1
+        fi
+        sed -i -E "/^[[:space:]]*${key}[[:space:]]/Id" "$temp" || return 1
+        printf '%s %s\n' "$key" "${ssh_plan[$key]}" >> "$temp" || return 1
+    done < <(printf '%s\n' "${!ssh_plan[@]}" | sort)
+}
 
-    local sc="/etc/ssh/sshd_config"
-    local ssh_dropin="/etc/ssh/sshd_config.d/00-security-script.conf"
-    backup_file "$sc"
-    [[ -f "$ssh_dropin" ]] && backup_file "$ssh_dropin"
+ssh_restrict_algorithms() {
+    local parameter current item filtered
+    local -a algorithms=()
+    for parameter in KexAlgorithms Ciphers MACs; do
+        current=$(get_effective_sshd_config "$parameter") || return 1
+        IFS=, read -ra algorithms <<< "$current"
+        filtered=""
+        for item in "${algorithms[@]}"; do
+            case "$item" in
+                arcfour*|*-cbc|hmac-md5*|hmac-sha1*|hmac-ripemd160*|umac-64*|diffie-hellman-group1-*|diffie-hellman-*-sha1) continue ;;
+            esac
+            filtered+="${filtered:+,}$item"
+        done
+        [[ -n "$filtered" ]] || return 1
+        [[ "$filtered" == "$current" ]] || ssh_plan[$parameter]="$filtered"
+    done
+}
 
-    local stage_dir ts_main ts_drop include_path
-    stage_dir=$(mktemp -d)
-    chmod 700 "$stage_dir"
-    ts_main="$stage_dir/sshd_config"
-    cp "$sc" "$ts_main"
-    mkdir -p "$stage_dir/sshd_config.d"
-    if [[ -d /etc/ssh/sshd_config.d ]]; then
-        cp -a /etc/ssh/sshd_config.d/. "$stage_dir/sshd_config.d/" 2>/dev/null || true
+configure_ssh_hardening() {
+    is_section_skipped ssh_hardening && return 0
+    access_admin_ready || return 0
+    describe_action ssh_hardening
+    local -A ssh_plan=()
+    local key parameter target current methods keyboard password temp
+    sshd_effective_dump >/dev/null || { warn "sshd -T failed"; return 1; }
+    while read -r key parameter target; do
+        check_read_only "$key" && continue
+        current=$(get_effective_sshd_config "$parameter") || continue
+        if [[ "$target" == no && "$current" != no ]] ||
+           [[ "$target" != no && "$current" =~ ^[0-9]+$ && ( "$current" == 0 || "$current" -gt "$target" ) ]]; then
+            ssh_plan[$parameter]="$target"
+        fi
+    done <<'SETTINGS'
+SSH_X11 X11Forwarding no
+SSH_AGENT_FWD AllowAgentForwarding no
+SSH_TCP_FWD AllowTcpForwarding no
+SSH_GRACE_TIME LoginGraceTime 30
+SSH_MAX_AUTH MaxAuthTries 3
+SETTINGS
+    if ! check_read_only SSH_CRYPTO_POLICY; then
+        ssh_restrict_algorithms || { warn "$(ui 'SSH-Algorithmen manuell prüfen.' 'Review SSH algorithms manually.')"; return 1; }
     fi
-    ts_drop="$stage_dir/sshd_config.d/00-security-script.conf"
-    [[ -f "$ts_drop" ]] || : > "$ts_drop"
-
-    include_path=$(printf '%s' "$stage_dir/sshd_config.d/*.conf" | sed 's/[\/&]/\\&/g')
-    sed -i -E "s|^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf|Include ${include_path}|" "$ts_main"
-
-    set_sshd_param "UsePAM" "yes" "$ts_main" || true
-    set_sshd_param "KbdInteractiveAuthentication" "yes" "$ts_main" || true
-    set_sshd_param "AuthenticationMethods" "publickey,keyboard-interactive" "$ts_main" || true
-    set_sshd_param "PasswordAuthentication" "no" "$ts_main" || true
-
-    set_sshd_param "ChallengeResponseAuthentication" "yes" "$ts_drop" || true
-    set_sshd_param "KbdInteractiveAuthentication" "yes" "$ts_drop" || true
-    set_sshd_param "UsePAM" "yes" "$ts_drop" || true
-    set_sshd_param "PasswordAuthentication" "no" "$ts_drop" || true
-
-    local sshd_check_output
-    sshd_check_output=$(sshd -t -f "$ts_main" 2>&1) || {
-        error "SSHD config syntax check failed — changes NOT applied."
-        [[ -n "$sshd_check_output" ]] && error "$sshd_check_output"
-        rm -rf "$stage_dir" 2>/dev/null || true
-        [[ -f "$tp" ]] && rm -f "$tp" 2>/dev/null || true
-        [[ -f "$pam_file${BACKUP_SUFFIX}" ]] && restore_file "$pam_file" || true
-        return 1
-    }
-
-    if $DRY_RUN; then
-        dry_run_echo "Install staged sshd_config and drop-in, then restart ssh"
-        rm -rf "$stage_dir" 2>/dev/null || true
+    methods=$(get_effective_sshd_config AuthenticationMethods)
+    password=$(get_effective_sshd_config PasswordAuthentication)
+    keyboard=$(get_effective_sshd_config KbdInteractiveAuthentication)
+    if ssh_admin_key_present; then
+        if ! check_read_only SSH_ROOT_LOGIN && [[ "$(get_effective_sshd_config PermitRootLogin root)" == yes ]]; then
+            ssh_plan[PermitRootLogin]=prohibit-password
+        fi
+        if ! check_read_only SSH_PASSWORD_AUTH && ! ssh_password_paths_safe "$password" "$keyboard" "$methods"; then
+            if [[ "$methods" == any ]] && ! ssh_detect_pam_2fa_modules >/dev/null &&
+               ! grep -Eisq '^[[:space:]]*(Match|AuthenticationMethods)[[:space:]]' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf; then
+                if ask_yes_no "$(ui 'Schlüsselanmeldung in einem zweiten Terminal getestet? SSH-Passwortwege für alle Benutzer deaktivieren?' 'Tested key login in another terminal? Disable SSH password paths for all users?')" n; then
+                    [[ "$password" != yes ]] || ssh_plan[PasswordAuthentication]=no
+                    [[ "$keyboard" != yes ]] || ssh_plan[KbdInteractiveAuthentication]=no
+                fi
+            else
+                warn "$(ui 'Bestehende MFA- oder Match-Regeln beibehalten. Anmeldeverfahren manuell prüfen.' 'Existing MFA or Match rules retained. Verify login methods manually.')"
+            fi
+        fi
     else
-        sed -i -E 's|^[[:space:]]*Include[[:space:]]+/tmp/[^[:space:]]+/sshd_config\.d/\*\.conf([[:space:]]*)$|Include /etc/ssh/sshd_config.d/*.conf|' "$ts_main"
-        cp "$ts_main" "$sc" && chmod 644 "$sc" && log_change "MODIFIED:$sc (2FA)"
-        install -m 644 "$ts_drop" "$ssh_dropin"
-        log_change "MODIFIED:$ssh_dropin (2FA)"
-        rm -rf "$stage_dir" 2>/dev/null || true
-        restart_ssh "2FA" || return 1
+        warn "$(ui 'Kein überprüfbarer Admin-Schlüssel. Root- und Passwortzugang bleiben unverändert.' 'No verified administrator key. Root and password access remain unchanged.')"
     fi
+    (( ${#ssh_plan[@]} )) || return 0
+    info "$(ui 'Geplante globale SSH-Änderungen. Tunnel und ältere Clients können betroffen sein.' 'Planned global SSH changes. Tunnels and older clients may be affected.')"
+    for parameter in "${!ssh_plan[@]}"; do printf '  %s %s\n' "$parameter" "${ssh_plan[$parameter]}"; done
+    $DRY_RUN || ask_yes_no "$(ui 'Mit drei Minuten Rückfallzeit und zweiter SSH-Anmeldung übernehmen?' 'Apply with a three-minute recovery timer and second SSH login?')" n || return 0
+    temp=$(mktemp_tracked) || return 1
+    ssh_edit_managed_dropin "$SSHD_HARDENING_DROPIN" "$temp" || return 1
+    access_apply_files ssh "$SSHD_HARDENING_DROPIN" "$temp"
+}
 
-    echo; warn "WICHTIG: SSH in NEUEM Terminal testen bevor dieses geschlossen wird!"
-    section_done "4b"
+configure_google_2fa() {
+    $INTERACTIVE_STEP_MODE && ! $EXPERT_PROFILE_MODE || return 0
+    is_section_skipped 2fa && return 0
+    check_read_only SSH_GOOGLE_2FA && return 0
+    check_read_only SSH_PASSWORD_AUTH && return 0
+    access_admin_ready || return 0
+    local admin="$SUDO_USER" home pam temp path="/etc/ssh/sshd_config.d/00-security-script-mfa.conf"
+    local -A ssh_plan=([KbdInteractiveAuthentication]=yes [AuthenticationMethods]="publickey,keyboard-interactive:pam" [PasswordAuthentication]=no)
+    describe_action twofa
+    ask_yes_no "$(ui 'Nur für dein Konto SSH-Schlüssel, Einmalcode und PAM-Passwort verlangen?' 'Require SSH key, OTP and PAM password for your account only?') ($admin)" n || return 0
+    if [[ -e "$path" || "$(get_effective_sshd_config UsePAM)" != yes || "$(get_effective_sshd_config AuthenticationMethods)" != any ]] ||
+       ! ssh_admin_key_present || ssh_detect_pam_2fa_modules >/dev/null ||
+       ! grep -Eq '^@include[[:space:]]+common-auth$' /etc/pam.d/sshd ||
+       grep -Eq '^[[:space:]]*auth[[:space:]]' /etc/pam.d/sshd ||
+       grep -Eisq '^[[:space:]]*Match[[:space:]]' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf ||
+       ! passwd -S "$admin" | awk '$2 == "P" {ok=1} END{exit !ok}'; then
+        warn "$(ui 'Individuelle Anmeldung, fehlender Schlüssel oder fehlendes Passwort. MFA manuell prüfen.' 'Custom login, missing key or no password. Review MFA manually.')"
+        return 0
+    fi
+    $DRY_RUN && { dry_run_echo "Configure key + OTP + PAM for $admin"; return 0; }
+    ensure_packages_installed libpam-google-authenticator || return 1
+    home=$(resolve_user_home_dir "$admin")
+    [[ "$home" == /* ]] || return 1
+    if [[ ! -e "$home/.google_authenticator" ]]; then
+        info "$(ui 'QR-Code scannen und Notfallcodes sicher aufbewahren. Beim Rückbau bleiben die persönlichen Codes erhalten.' 'Scan the QR code and save recovery codes. Rollback leaves personal codes in place.')"
+        sudo -H -u "$admin" -- google-authenticator -t -d -r 3 -R 30 -w 3 || return 1
+        txlog MANUAL ".google_authenticator ($admin)" || return 1
+    fi
+    [[ ! -L "$home/.google_authenticator" && -s "$home/.google_authenticator" &&
+       "$(stat -c '%u:%a' "$home/.google_authenticator")" == "$(id -u "$admin"):600" ]] || return 1
+    ask_yes_no "$(ui 'Einmalcode und Schlüssel getestet? Jetzt MFA mit Rückfalltimer aktivieren?' 'Tested OTP and key? Enable MFA with recovery timer?')" n || return 0
+    pam=$(mktemp_tracked) || return 1
+    temp=$(mktemp_tracked) || return 1
+    {
+        printf '# security-script MFA\n'
+        printf 'auth [success=ignore auth_err=1 default=die] pam_succeed_if.so quiet user = %s\n' "$admin"
+        printf 'auth required pam_google_authenticator.so\n'
+        cat /etc/pam.d/sshd
+    } > "$pam" || return 1
+    printf '# security-script MFA\nMatch User %s\n    PasswordAuthentication no\n    KbdInteractiveAuthentication yes\n    AuthenticationMethods publickey,keyboard-interactive:pam\n' "$admin" > "$temp" || return 1
+    validate_pam_file "$pam" || return 1
+    access_apply_files ssh "$path" "$temp" /etc/pam.d/sshd "$pam"
 }
 
 # ============================================================================
 # SECTION 5a: Fail2ban
 # ============================================================================
 configure_fail2ban() {
-    info "${C_BOLD}5a. Fail2ban${C_RESET}"
-    describe_action "fail2ban"
-    is_section_skipped "fail2ban" && { info "Skipped."; echo; return 0; }
-
-    local policy_diff
-    policy_diff=$(fail2ban_policy_diff 2>/dev/null || true)
-    if [[ -z "$policy_diff" ]]; then
-        success "Existing Fail2ban configuration already matches script recommendations."
-        record_check "FAIL2BAN" "PASS" "Already aligned with script recommendations"
-        section_done "5a"
+    is_section_skipped "fail2ban" && return 0
+    check_read_only FAIL2BAN && return 0
+    if is_fail2ban_jail_enabled sshd; then
+        info "$(ui 'Aktives SSH-Jail bleibt erhalten. Bei einem Portfehler bitte die Sperraktionen prüfen.' 'Keeping the active SSH jail. Check the ban actions if the port is incorrect.')"
         return 0
     fi
-    [[ "$policy_diff" != "package missing" ]] && warn "Current Fail2ban setup differs from script recommendations: $policy_diff"
-
-    local pkg="fail2ban" jail_local="/etc/fail2ban/jail.local" needs_restart=false
-
-    is_package_installed "$pkg" || {
-        ask_yes_no "Install Fail2ban?" "y" && ensure_packages_installed "$pkg" || { info "Skipped."; echo; return 0; }
-    }
-
-    if [[ ! -f "$jail_local" ]] || ! is_fail2ban_jail_enabled "sshd"; then
-        ask_yes_no "Create/fix jail.local with [sshd] enabled?" "y" && {
-            local tjail; tjail=$(mktemp_tracked)
-            cat > "$tjail" <<'JAIL_EOF'
-# jail.local — generated by security_script.sh
-[DEFAULT]
-bantime  = 1h
-findtime = 10m
-maxretry = 3
-
-[sshd]
-enabled = true
-JAIL_EOF
-            install_managed_file "$jail_local" "$tjail" 644 && needs_restart=true
-        }
-    else success "jail.local and [sshd] jail OK."; fi
-
-    # ignoreip
-    local current_ignoreip
-    current_ignoreip=$(awk '/^\s*\[DEFAULT\]/{d=1;next} /^\s*\[/{d=0} d&&/^\s*ignoreip\s*=/{gsub(/^\s*ignoreip\s*=\s*/,"");cl=$0;while(getline>0&&$0~/^[[:space:]]/)cl=cl $0;gsub(/[[:space:]]+/," ",cl);print cl;exit}' "$jail_local" 2>/dev/null || true)
-    read -ra current_array <<< "$current_ignoreip"
-    local proposed=() apply_ignore=false ip subnet already p
-    for ip in $(ip -4 addr show | grep -oP 'inet \K[\d.]+' | grep -v '^127\.' || true); do
-        subnet="$(echo "$ip" | cut -d. -f1-3).0/24"
-        is_ip_covered_by_ignoreip "$ip" "${current_array[@]+"${current_array[@]}"}" && continue
-        already=false
-        for p in "${proposed[@]+"${proposed[@]}"}"; do [[ "$subnet" == "$p" ]] && already=true; done
-        $already || { proposed+=("$subnet"); apply_ignore=true; }
-    done
-    $apply_ignore && {
-        local final_list; final_list=$(printf '%s\n' "127.0.0.1/8" "::1" "${current_array[@]+"${current_array[@]}"}" "${proposed[@]}" | sort -u | tr '\n' ' ' | sed 's/ $//')
-        describe_detail "fail2ban_ignoreip"
-        describe_detail "fail2ban_ignoreip"
-        ask_yes_no "Add local subnets to ignoreip?" "y" && {
-            backup_file "$jail_local"
-            $DRY_RUN && dry_run_echo "Update ignoreip in $jail_local" || {
-                local ti; ti=$(mktemp_tracked)
-                awk -v new_ip="$final_list" 'BEGIN{d=0;f=0} /^\s*\[DEFAULT\]/{print;d=1;next} /^\s*\[/&&NR>1&&d{if(!f)print "ignoreip = " new_ip;d=0;f=1} d&&/^\s*#?\s*ignoreip\s*=/{if(!f)print "ignoreip = " new_ip;f=1;next} {print} END{if(d&&!f)print "ignoreip = " new_ip}' "$jail_local" > "$ti"
-                mv "$ti" "$jail_local" && { success "ignoreip updated."; needs_restart=true; }
-            }
-        }
-    } || success "ignoreip OK."
-
-    $needs_restart && ! $DRY_RUN && {
-        if fail2ban-client -t >/dev/null 2>&1; then
-            if systemctl enable --now fail2ban >/dev/null 2>&1; then
-                success "Fail2ban enabled and started."
-            else
-                error "Fail2ban service could not be enabled/started! Restoring."
-                restore_file "$jail_local"
+    local ssh_port candidate target="/etc/fail2ban/jail.d/99-security-script.local"
+    ssh_port=$(get_ssh_port) || { warn "$(ui 'SSH-Port unklar. Fail2ban bleibt unverändert.' 'Unknown SSH port. Leaving Fail2ban unchanged.')"; return 1; }
+    ask_yes_no "$(ui "SSH-Jail für Port $ssh_port aktivieren? Bestehende Ausnahmen bleiben erhalten." "Enable the SSH jail for port $ssh_port? Existing exceptions are preserved.")" y || return 0
+    local -a packages=(fail2ban)
+    [[ -f /var/log/auth.log ]] || packages+=(python3-systemd)
+    ensure_packages_installed "${packages[@]}" || return 1
+    $DRY_RUN || backup_service fail2ban || return 1
+    candidate=$(mktemp_tracked) || return 1
+    # No [DEFAULT] overrides, no automatically trusted addresses or subnets.
+    {
+        echo '[sshd]'
+        echo 'enabled = true'
+        printf 'port = %s\n' "$ssh_port"
+        [[ -f /var/log/auth.log ]] || echo 'backend = systemd'
+    } > "$candidate" || return 1
+    install_policy_file "$target" "$candidate" || return 1
+    $DRY_RUN && return 0
+    local attempt
+    if fail2ban-client -t && systemctl enable --now fail2ban; then
+        # A freshly started service may not yet have created its control socket.
+        for attempt in 1 2 3 4 5; do
+            if fail2ban-client reload && is_fail2ban_jail_enabled sshd; then
+                success "$(ui 'SSH-Jail aktiv.' 'SSH jail active.')"
+                return 0
             fi
-        else
-            error "Fail2ban config invalid! Restoring."
-            restore_file "$jail_local"
-        fi
-    }
-    if is_package_installed "$pkg" && systemctl is-active --quiet fail2ban; then
-        record_check "FAIL2BAN" "FIXED" "Fail2ban configured"
-    else
-        record_check "FAIL2BAN" "FAIL" "Fail2ban package missing or service inactive"
+            (( attempt == 5 )) || sleep 1
+        done
     fi
-    section_done "5a"
+    error "$(ui 'SSH-Jail konnte nicht aktiviert werden. Stelle die vorherige Datei wieder her.' 'SSH jail activation failed. Restoring previous file.')"
+    restore_file "$target" || return 1
+    if systemctl is-active --quiet fail2ban; then fail2ban-client reload || return 1; fi
+    return 1
 }
 
 # ============================================================================
 # SECTION 5b: SSHGuard
 # ============================================================================
 configure_sshguard() {
-    info "${C_BOLD}5b. SSHGuard${C_RESET}"
+    info "SSHGuard"
     describe_action "sshguard"
     is_section_skipped "sshguard" && { info "Skipped."; echo; return 0; }
-    ask_yes_no "Install SSHGuard?" "n" || { echo; return 0; }
-    ensure_packages_installed "sshguard" && ensure_service_running "sshguard"
+    ask_yes_no "$(ui 'SSHGuard installieren?' 'Install SSHGuard?')" "n" || { echo; return 0; }
+    ensure_packages_installed "sshguard" && ensure_service_running "sshguard" || return 1
     section_done "5b"
 }
 
 # ============================================================================
 # SECTION 6: UFW Firewall
 # ============================================================================
+ufw_session_is_remote() {
+    # sudo can strip SSH_*; inspect the process ancestry as well. Unknown is unsafe.
+    [[ -n "${SSH_CONNECTION:-}${SSH_CLIENT:-}${SSH_TTY:-}" ]] && return 0
+    local pid="$PPID" name
+    while (( pid > 1 )); do
+        read -r name < "/proc/$pid/comm" || return 0
+        case "$name" in sshd*|dropbear*) return 0 ;; esac
+        pid=$(awk '$1 == "PPid:" {print $2}' "/proc/$pid/status") || return 0
+        [[ "$pid" =~ ^[0-9]+$ ]] || return 0
+    done
+    return 1
+}
+
+ufw_is_pristine() {
+    local status rules
+    status=$(LC_ALL=C ufw status 2>/dev/null) || return 1
+    [[ "$status" == 'Status: inactive' ]] || return 1
+    rules=$(LC_ALL=C ufw show added 2>/dev/null) || return 1
+    [[ "$rules" == "Added user rules (see 'ufw status' for running firewall):"$'\n(None)' ]]
+}
+
+apply_ufw_plan() {
+    local spec
+    for spec in "$@"; do
+        run_cmd "UFW_ALLOW:$spec" ufw allow "$spec" comment 'security-script' || return 1
+    done
+    run_cmd UFW_DEFAULT_DENY ufw default deny incoming || return 1
+    run_cmd SERVICE_ENABLED:ufw ufw --force enable || return 1
+    $DRY_RUN && return 0
+    txlog UFW_ACTIVATED ufw || return 1
+    ufw_host_baseline_active
+}
+
 configure_ufw() {
-    info "${C_BOLD}6. UFW Firewall${C_RESET}"
-    describe_action "ufw"
-    is_section_skipped "ufw" && { info "Skipped."; echo; return 0; }
-    ask_yes_no "Configure UFW?" "y" || { echo; return 0; }
-
-    ensure_packages_installed "ufw" || return 0
-
-    local ssh_port
-    ssh_port=$(get_ssh_port) || { warn "Unknown SSH port. Skipping UFW."; return 1; }
-    local ssh_spec="${ssh_port}/tcp"
-    local ufw_status ufw_active=false
-    ufw_rules=()
-    if ! ufw_status="$(LC_ALL=C ufw status 2>/dev/null)"; then
-        warn "UFW status unavailable. Skipping firewall changes."
-        return 1
+    is_section_skipped ufw && return 0
+    check_read_only UFW_ACTIVE && return 0
+    local ssh_port sockets port proto proc spec file
+    local -a allowed=() extras=() blocked=()
+    local -a files=(/etc/ufw/user.rules /etc/ufw/user6.rules /etc/ufw/ufw.conf /etc/default/ufw)
+    local -A listeners=()
+    local installed=false
+    is_package_installed ufw && installed=true
+    if $installed && ! ufw_is_pristine; then
+        info "$(ui 'Vorhandene oder nicht eindeutig erkennbare UFW-Regeln bleiben unverändert.' 'Preserving existing or unrecognized UFW configuration.')"
+        return 0
     fi
-    if ufw_is_active "$ufw_status"; then
-        ufw_active=true
-        while read -r spec action _; do
-            [[ "$spec" =~ ^[0-9]+(/(tcp|udp))?$ && "$action" == ALLOW ]] || continue
-            ufw_rules["$spec"]=1
-        done <<< "$ufw_status"
-        success "UFW active. ${#ufw_rules[@]} allow rule(s)."
-    elif [[ "${ufw_status%%$'\n'*}" == 'Status: inactive' ]]; then
-        ask_yes_no "Enable UFW (default deny incoming)?" "y" || return 0
-    else
-        warn "Unrecognized UFW status. Skipping firewall changes."
-        return 1
-    fi
-    if ! is_ufw_allowed "$ssh_spec" && ! is_ufw_allowed "$ssh_port"; then
-        ask_yes_no "Allow SSH port ${ssh_port}/tcp?" "y" || return 0
-        run_cmd "UFW_ALLOW_SSH" ufw allow "$ssh_spec" comment SSH || return 1
-        ufw_rules["$ssh_spec"]=1
-    fi
-    if ! $ufw_active && ask_yes_no "Enable UFW now?" "y"; then
-        run_cmd "UFW_DEFAULT_DENY" ufw default deny incoming || return 1
-        run_cmd "UFW_DEFAULT_ALLOW" ufw default allow outgoing || return 1
-        run_cmd "SERVICE_ENABLED:ufw" ufw --force enable || return 1
-        if ! $DRY_RUN; then
-            ufw_is_active "$(LC_ALL=C ufw status)" || { warn "UFW still inactive."; return 1; }
-            record_check "UFW_ACTIVE" "FIXED" "UFW enabled"
+    if $AUTO_MODE; then
+        if [[ "${AUTO_UFW_ENABLE:-false}" != true ]] || ufw_session_is_remote; then
+            warn "$(ui 'UFW bleibt aus. Automatische Aktivierung nur lokal mit AUTO_UFW_ENABLE=true.' 'UFW left off. Automatic activation requires a local run and AUTO_UFW_ENABLE=true.')"
+            return 0
         fi
     fi
-
-    # Port review in interactive mode
-    ! $AUTO_MODE && {
-        info "Scanning listening ports..."
-        local sockets
-        if ! sockets="$(get_listening_ports)"; then
-            warn "Listening port scan failed. Coverage unknown."
+    if systemctl is-active --quiet firewalld nftables netfilter-persistent 2>/dev/null; then
+        warn "$(ui 'Andere Firewall aktiv. UFW bleibt aus.' 'Another firewall is active. Leaving UFW off.')"
+        return 0
+    fi
+    if $HOST_HAS_DOCKER || $HOST_HAS_PODMAN || host_has_container_networks; then
+        warn "$(ui 'Container-Netz erkannt. Veröffentlichte Ports und Firewall manuell prüfen.' 'Container network detected. Review published ports and firewall manually.')"
+        return 0
+    fi
+    ssh_port=$(get_ssh_port) || { warn "$(ui 'SSH-Port unklar oder abweichend. UFW bleibt aus.' 'Unknown or conflicting SSH port. Leaving UFW off.')"; return 1; }
+    sockets=$(get_listening_ports) || { warn "$(ui 'Portprüfung fehlgeschlagen. UFW bleibt aus.' 'Port review failed. Leaving UFW off.')"; return 1; }
+    while IFS=, read -r port proto proc; do
+        [[ -n "$port" ]] || continue
+        listeners["$port/$proto"]="$proc"
+    done <<< "$sockets"
+    spec="$ssh_port/tcp"
+    case "${listeners[$spec]:-}" in
+        sshd|dropbear) ;;
+        systemd)
+            if ! systemctl show -p Listen --value ssh.socket 2>/dev/null | grep -Eq "(:|^)${ssh_port}[[:space:]]"; then
+                warn "$(ui 'SSH-Socket nicht bestätigt. UFW bleibt aus.' 'SSH socket not confirmed. Leaving UFW off.')"
+                return 1
+            fi
+            ;;
+        *) warn "$(ui "Kein SSH-Listener auf $spec bestätigt." "No confirmed SSH listener on $spec.")"; return 1 ;;
+    esac
+    allowed=("$spec")
+    unset 'listeners[$spec]'
+    if $AUTO_MODE && [[ -n "${AUTO_UFW_ALLOW:-}" ]]; then
+        IFS=, read -ra extras <<< "$AUTO_UFW_ALLOW"
+        for spec in "${extras[@]}"; do
+            if ! [[ "$spec" =~ ^[1-9][0-9]{0,4}/(tcp|udp)$ ]] || ! validate_port "${spec%/*}" || [[ -z "${listeners[$spec]:-}" ]]; then
+                error "$(ui 'Unbekannter oder nicht aktiver Port in AUTO_UFW_ALLOW' 'Unknown or inactive port in AUTO_UFW_ALLOW') — $spec"
+                return 1
+            fi
+            allowed+=("$spec")
+            unset 'listeners[$spec]'
+        done
+    fi
+    for spec in "${!listeners[@]}"; do
+        proc="${listeners[$spec]}"
+        if ! $AUTO_MODE && ask_yes_no "$(ui "Port $spec ($proc) für alle Quellen öffnen?" "Allow $spec ($proc) from all sources?")" n; then
+            allowed+=("$spec")
+        else
+            blocked+=("$spec")
+        fi
+    done
+    info "$(ui 'UFW erlaubt eingehend für alle Quellen' 'UFW will allow inbound from all sources') — ${allowed[*]}"
+    if (( ${#blocked[@]} )); then
+        warn "$(ui 'Keine zusätzliche allgemeine Freigabe für' 'No additional public rule for') — ${blocked[*]}"
+        if $AUTO_MODE; then
+            warn "$(ui 'Ungeklärte Ports. UFW bleibt aus. AUTO_UFW_ALLOW prüfen.' 'Unreviewed listeners. Leaving UFW off. Review AUTO_UFW_ALLOW.')"
             return 1
         fi
-        declare -A listening_ports=()
-        while IFS= read -r entry; do
-            [[ -z "$entry" ]] && continue
-            IFS=',' read -r port proto proc <<< "$entry"
-            listening_ports["${port}/${proto}"]="$proc"
-        done < <({ printf '%s\n' "$sockets"; get_container_ports || true; } | sort -u)
-
-        local uncovered=()
-        for key in "${!listening_ports[@]}"; do
-            is_ufw_allowed "$key" && continue; [[ "$key" == "$ssh_spec" ]] && continue
-            uncovered+=("$key (${listening_ports[$key]})")
-        done
-        if (( ${#uncovered[@]} > 0 )); then
-            warn "${#uncovered[@]} listening port(s) not in UFW:"
-            for item in "${uncovered[@]}"; do echo "    • $item"; done
-            ask_yes_no "Interactively review these ports?" "y" && {
-                for key in "${!listening_ports[@]}"; do
-                    is_ufw_allowed "$key" && continue; [[ "$key" == "$ssh_spec" ]] && continue
-                    ask_yes_no "  Allow $key (${listening_ports[$key]})?" "n" && {
-                        run_cmd "UFW_ALLOW:$key" ufw insert 1 allow "$key" comment "Script $(date +%Y-%m-%d)"
-                        ufw_rules["$key"]=1
-                    }
-                done
-                ! $DRY_RUN && ufw reload && success "UFW reloaded." || true
-            }
-        else
-            success "All listening ports covered."
+    fi
+    if ! $AUTO_MODE; then
+        ask_yes_no "$(ui 'UFW aktivieren und übrige eingehende Verbindungen sperren?' 'Enable UFW and deny other incoming connections?')" n || return 0
+    fi
+    ensure_packages_installed ufw || return 1
+    if ! $DRY_RUN; then
+        ufw_is_pristine || { warn "$(ui 'UFW-Zustand unklar. Keine Regel geändert.' 'Uncertain UFW state. No rules changed.')"; return 1; }
+        backup_service ufw || return 1
+        for file in "${files[@]}"; do backup_file "$file" || return 1; done
+        if ! $AUTO_MODE; then access_guard_start ufw "${files[@]}" || return 1; fi
+    fi
+    if ! apply_ufw_plan "${allowed[@]}"; then
+        error "$(ui 'UFW-Aktivierung fehlgeschlagen.' 'UFW activation failed.')"
+        if ! $DRY_RUN; then
+            if $AUTO_MODE; then
+                ufw --force disable || return 1
+                for file in "${files[@]}"; do restore_file "$file" || return 1; done
+            else
+                access_guard_rollback
+            fi
         fi
-    }
-    section_done 6
+        return 1
+    fi
+    $DRY_RUN && return 0
+    if ! $AUTO_MODE; then access_guard_confirm || return 1; fi
+    success "$(ui 'UFW aktiv.' 'UFW active.')"
 }
 
 # ============================================================================
 # SECTION 7: Journald
 # ============================================================================
 configure_journald() {
-    info "${C_BOLD}7. Journald Log Limit${C_RESET}"
-    describe_action "journald"
-    is_section_skipped "journald" && { info "Skipped."; echo; return 0; }
-
-    local config_file="/etc/systemd/journald.conf" key="SystemMaxUse" desired="$JOURNALD_MAX_USE" current=""
-    [[ -f "$config_file" ]] && current=$(grep -E "^\s*${key}=" "$config_file" 2>/dev/null | tail -n1 | cut -d= -f2 | xargs || true)
-    [[ "$current" == "$desired" ]] && { success "Journald $key='$desired' OK."; section_done 7; return 0; }
-
-    warn "[Issue] Journald $key='${current:-not set}' (should be '$desired')."
-    ask_yes_no "Fix: Set $key=$desired?" "y" || { section_done 7; return 0; }
-
-    backup_file "$config_file"
-    local tc; tc=$(mktemp_tracked); cp "$config_file" "$tc"
-    grep -qE "^\s*#?\s*${key}=" "$tc"         && sed -i -E "s|^\s*#?\s*${key}=.*|${key}=${desired}|" "$tc"         || grep -q "^\s*\[Journal\]" "$tc"             && sed -i "/^\s*\[Journal\]/a ${key}=${desired}" "$tc"             || echo -e "
-[Journal]
-${key}=${desired}" >> "$tc"
-
-    if install_managed_file "$config_file" "$tc" 644; then
-        if ! $DRY_RUN; then
-            log_change "JOURNALD:$key=$desired"
-            run_cmd "RESTART:journald" systemctl restart systemd-journald && success "Journald configured."
-        fi
-    fi
-    section_done 7
+    describe_action journald
+    ask_yes_no "$(ui 'Journalgröße begrenzen?' 'Limit journal size?')" y || return 0
+    local candidate
+    [[ $JOURNALD_MAX_USE =~ ^[1-9][0-9]*[KMGT]?$ ]] || return 1
+    candidate=$(mktemp_tracked) || return 1
+    printf '[Journal]\nSystemMaxUse=%s\n' "$JOURNALD_MAX_USE" >"$candidate"
+    if install_managed_file /etc/systemd/journald.conf.d/90-security-script.conf "$candidate" 644; then
+        run_cmd JOURNALD systemctl restart systemd-journald
+    else [[ $? == 1 ]]; fi
 }
 
 # ============================================================================
 # SECTION 8: ClamAV
 # ============================================================================
 configure_clamav() {
-    info "${C_BOLD}8. ClamAV Antivirus${C_RESET}"
+    info "ClamAV"
     describe_action "clamav"
     is_section_skipped "clamav" && { info "Skipped."; record_check "CLAMAV" "SKIP" "$(section_skip_record_desc)"; echo; return 0; }
-    ask_yes_no "Install/configure ClamAV?" "y" || { echo; return 0; }
+    ask_yes_no "$(ui 'ClamAV einrichten?' 'Install/configure ClamAV?')" "y" || { echo; return 0; }
 
-    ensure_packages_installed "clamav" "clamav-daemon" || { record_check "CLAMAV" "FAIL" "Package install skipped/failed"; section_done 8; return 0; }
-    local fcs="clamav-freshclam" cds="clamav-daemon" db="/var/lib/clamav"
-
-    systemctl is-active --quiet "$fcs" 2>/dev/null && {
-        run_cmd "STOP:$fcs" systemctl stop "$fcs" || true; $DRY_RUN || sleep 2; }
-
-    describe_detail "clamav_freshclam"
-    ask_yes_no "Run freshclam (downloads definitions)?" "y" && {
-        run_cmd "freshclam" freshclam --quiet && success "freshclam done." || warn "freshclam failed."
-        $DRY_RUN || sleep 3
-    }
-
-    systemctl list-unit-files 2>/dev/null | grep -q "^${fcs}\.service" && ensure_service_running "$fcs"
-    systemctl list-unit-files 2>/dev/null | grep -q "^${cds}\.service" && {
-        [[ -f "$db/main.cvd" || -f "$db/main.cld" ]] && ensure_service_running "$cds" \
-            || warn "ClamAV definitions missing, cannot start daemon."
-    }
-    record_check "CLAMAV" "FIXED" "ClamAV installed and configured"
-    section_done 8
+    ensure_packages_installed clamav clamav-daemon || return 1
+    # Leave an active updater alone. It holds a lock on the database.
+    if ! systemctl is-active --quiet clamav-freshclam; then
+        describe_detail clamav_freshclam
+        if ask_yes_no "$(ui 'Virensignaturen mit freshclam herunterladen?' 'Download definitions with freshclam?')" y; then
+            run_cmd freshclam freshclam --quiet || return 1
+        fi
+    fi
+    ensure_service_running clamav-freshclam || return 1
+    if $DRY_RUN || [[ -s /var/lib/clamav/main.cvd || -s /var/lib/clamav/main.cld ]]; then
+        ensure_service_running clamav-daemon || return 1
+    else
+        warn "$(ui 'ClamAV-Signaturen fehlen. Dienst nach dem Update prüfen.' 'Missing ClamAV signatures. Check the daemon after the update.')"
+    fi
 }
 
 # ============================================================================
 # SECTION 9: Sysctl Hardening
 # ============================================================================
-configure_sysctl() {
-    info "${C_BOLD}9. Sysctl Hardening (CIS/BSI)${C_RESET}"
-    describe_action "sysctl"
-    is_section_skipped "sysctl" && { info "Skipped."; echo; return 0; }
-
+assess_kernel_policy() {
+    local param desired current
+    local -a missing=() issues=()
     load_sysctl_policy
-
-    local issues_found=0
-    local -a params_to_set=()
-    local param desired current expected_desc
     for param in "${!SYSCTL_POLICY[@]}"; do
-        desired="${SYSCTL_POLICY[$param]}"
         current=$(get_effective_sysctl_config "$param")
-        expected_desc=$(sysctl_expected_description "$param" "$desired")
-        if sysctl_value_matches_policy "$param" "$desired" "$current"; then
-            success "  $param=$current (OK; expected $expected_desc)"
-        else
-            warn "  [Issue] $param=$current (should be $expected_desc)"
-            issues_found=$((issues_found+1))
-            params_to_set+=("$param=$desired")
+        desired="${SYSCTL_POLICY[$param]}"
+        if [[ "$current" == not_set ]]; then
+            missing+=("$param")
+        elif ! sysctl_value_matches_policy "$param" "$desired" "$current"; then
+            issues+=("$param=$current → $desired")
         fi
     done
-
-    (( issues_found == 0 )) && {
-        success "All sysctl parameters hardened."
-        record_check "SYSCTL" "PASS" "All hardened"
-        section_done 9
-        return 0
-    }
-
-    ask_yes_no "${issues_found} issue(s) found. Apply sysctl hardening?" "y" || {
-        section_done 9
-        return 0
-    }
-
-    local tsys
-    tsys=$(mktemp_tracked)
-    {
-        echo "# Sysctl security hardening — generated by security_script.sh v${SCRIPT_VERSION}"
-        echo "# $(date)"
-        echo
-        for param in $(printf '%s\n' "${!SYSCTL_POLICY[@]}" | sort); do
-            echo "$param=${SYSCTL_POLICY[$param]}"
-        done
-    } > "$tsys"
-
-    if install_managed_file "$SYSCTL_CONFIG_FILE" "$tsys" 644; then
-        if ! $DRY_RUN; then
-            if sysctl --system >/dev/null 2>&1; then
-                local remaining=0
-                local -a remaining_params=()
-                for param in "${!SYSCTL_POLICY[@]}"; do
-                    desired="${SYSCTL_POLICY[$param]}"
-                    current=$(get_effective_sysctl_config "$param")
-                    if ! sysctl_value_matches_policy "$param" "$desired" "$current"; then
-                        remaining=$((remaining+1))
-                        remaining_params+=("$param")
-                    fi
-                done
-
-                if (( remaining == 0 )); then
-                    success "${issues_found} sysctl parameter(s) remediated."
-                    record_check "SYSCTL" "FIXED" "${issues_found} params hardened"
-                else
-                    warn "Sysctl applied, but ${remaining} parameter(s) still differ from policy: ${remaining_params[*]}"
-                    local -a remaining_details=()
-                    for param in "${remaining_params[@]}"; do
-                        desired="${SYSCTL_POLICY[$param]}"
-                        current=$(get_effective_sysctl_config "$param")
-                        remaining_details+=("${param}=${current:-unset} (want ${desired})")
-                    done
-                    record_check "SYSCTL" "FAIL" "${remaining} sysctl param(s) not hardened: $(format_sysctl_findings "${remaining_details[@]}")"
-                fi
-            else
-                error "sysctl --system failed."
-                record_check "SYSCTL" "FAIL" "Apply failed"
-            fi
-        fi
+    if (( ${#issues[@]} )); then
+        record_check SYSCTL FAIL "$(format_sysctl_findings "${issues[@]}")"
+    elif (( ${#missing[@]} )); then
+        record_check SYSCTL WARN "$(ui 'Nicht überprüfbar' 'Unavailable') — ${missing[*]}"
+    else
+        record_check SYSCTL PASS "$(ui 'Geprüfte Kernelparameter sind aktiv' 'Checked kernel parameters are active')"
     fi
-    section_done 9
+    if core_dump_policy_active; then
+        record_check CORE_DUMPS PASS "$(ui 'Core-Limit für neue Anmeldungen und Dump-Schutz geprüft' 'Core limit for new logins and dump protection verified')"
+    else
+        record_check CORE_DUMPS FAIL "$(ui 'Core-Limit, fs.suid_dumpable oder Dump-Handler prüfen' 'Check core limits, fs.suid_dumpable or dump handler')"
+    fi
+}
+
+apply_sysctl_changes() {
+    # Merge just the changed keys. Keep unrelated lines, including any previous
+    # core-dump settings, and do not reload other administrators' sysctl files.
+    local changes candidate source=/dev/null assignment param desired current
+    (( $# )) || return 0
+    changes=$(mktemp_tracked) || return 1
+    candidate=$(mktemp_tracked) || return 1
+    printf '%s\n' "$@" | LC_ALL=C sort -u > "$changes" || return 1
+    [[ ! -f "$SYSCTL_CONFIG_FILE" ]] || source="$SYSCTL_CONFIG_FILE"
+    awk -F= '
+        NR == FNR {new[$1]=1; next}
+        {key=$1; gsub(/[[:space:]]/, "", key); if (!(key in new)) print}
+    ' "$changes" "$source" > "$candidate" || return 1
+    cat "$changes" >> "$candidate" || return 1
+    install_policy_file "$SYSCTL_CONFIG_FILE" "$candidate" || return 1
+    for assignment in "$@"; do
+        param="${assignment%%=*}"
+        desired="${assignment#*=}"
+        current=$(get_effective_sysctl_config "$param")
+        [[ "$current" =~ ^-?[0-9]+$ ]] || return 1
+        sysctl_value_matches_policy "$param" "$desired" "$current" && continue
+        $DRY_RUN || txlog SYSCTL "$param=$current" || return 1
+        run_cmd "SYSCTL:$param" sysctl -w "$assignment" || return 1
+        if ! $DRY_RUN && [[ "$(get_effective_sysctl_config "$param")" != "$desired" ]]; then
+            error "$(ui 'Kernelwert nicht übernommen' 'Kernel value not applied') — $assignment"
+            return 1
+        fi
+    done
+    return 0
+}
+
+configure_sysctl() {
+    is_section_skipped sysctl && return 0
+    check_read_only SYSCTL && return 0
+    local -a changes=()
+    local param current desired
+    load_sysctl_policy
+    for param in "${!SYSCTL_POLICY[@]}"; do
+        current=$(get_effective_sysctl_config "$param")
+        [[ "$current" =~ ^-?[0-9]+$ ]] || continue
+        desired="${SYSCTL_POLICY[$param]}"
+        sysctl_value_matches_policy "$param" "$desired" "$current" && continue
+        if [[ "$param" == *.rp_filter ]] && host_has_container_networks; then desired=2; fi
+        changes+=("$param=$desired")
+        info "$param=$current → $desired"
+    done
+    (( ${#changes[@]} )) || return 0
+    ask_yes_no "$(ui 'Diese Kernelparameter anpassen?' 'Apply these kernel settings?')" y || return 0
+    apply_sysctl_changes "${changes[@]}"
 }
 
 # ============================================================================
 # SECTION 10: Sudoers TTY Tickets
 # ============================================================================
 configure_sudoers_tty() {
-    info "${C_BOLD}10. Sudoers TTY Tickets${C_RESET}"
-    describe_action "sudoers"
-    is_section_skipped "sudoers" && { info "Skipped."; echo; return 0; }
-
-    grep -rPh --include='*' '^\s*Defaults\s+([^#]*,\s*)?tty_tickets' /etc/sudoers /etc/sudoers.d/ >/dev/null 2>&1 && {
-        success "tty_tickets already set."; record_check "SUDOERS_TTY" "PASS" "tty_tickets OK"; section_done 10; return 0; }
-
-    describe_detail "sudo_ttytickets"
-    ask_yes_no "Configure tty_tickets?" "y" || { section_done 10; return 0; }
-    local tsudo; tsudo=$(mktemp_tracked)
-    printf '# tty_tickets — generated by security_script.sh v%s
-Defaults tty_tickets
-' "$SCRIPT_VERSION" > "$tsudo"
-    if $DRY_RUN; then
-        show_diff_preview "$SUDOERS_TTY_FILE" "$tsudo" "$SUDOERS_TTY_FILE"
-        record_dry_run_action "Update $SUDOERS_TTY_FILE"
-    else
-        install_managed_file "$SUDOERS_TTY_FILE" "$tsudo" 0440
-        visudo -c -f "$SUDOERS_TTY_FILE" >/dev/null 2>&1 && {
-            success "tty_tickets configured."
-            record_check "SUDOERS_TTY" "FIXED" "tty_tickets set"
-        } || { error "visudo check failed! Removing."; rm -f "$SUDOERS_TTY_FILE"; record_check "SUDOERS_TTY" "FAIL" "visudo failed"; }
+    sudoers_has_tty_tickets && return 0
+    if grep -Eq '^[[:space:]]*Defaults[^#]*(!tty_tickets|timestamp_type[[:space:]]*=)' /etc/sudoers /etc/sudoers.d/* 2>/dev/null; then
+        warn "$(ui 'Individuelle sudo-Regeln bleiben erhalten. Bitte manuell prüfen.' 'Existing sudo policy retained. Review manually.')"
+        return 0
     fi
-    section_done 10
+    ask_yes_no "$(ui 'sudo-Sitzungen pro Terminal trennen?' 'Use separate sudo tickets for each terminal?')" y || return 0
+    local candidate
+    candidate=$(mktemp_tracked) || return 1
+    echo 'Defaults tty_tickets' >"$candidate"
+    visudo -cf "$candidate" >/dev/null || return 1
+    install_managed_file "$SUDOERS_TTY_FILE" "$candidate" 0440 || [[ $? == 1 ]] || return 1
+    if ! $DRY_RUN && ! sudoers_has_tty_tickets; then
+        restore_file "$SUDOERS_TTY_FILE"
+        return 1
+    fi
 }
 
 # ============================================================================
 # SECTION 10a: Interactive login umask
 # ============================================================================
 configure_login_umask() {
-    info "${C_BOLD}10a. System-wide default umask${C_RESET}"
-    info "Hardens default permissions for interactive logins and future systemd-managed services/users. Existing running services keep their current umask until restart/reboot."
-    is_section_skipped "login_umask" && { info "Skipped."; record_check "LOGIN_UMASK" "SKIP" "$(section_skip_record_desc)"; echo; return 0; }
-    ask_yes_no "Configure restrictive system-wide default umask?" "y" || { record_check "LOGIN_UMASK" "SKIP" "User skipped"; echo; return 0; }
-    mark_section_executed
-
-    local desired_umask="${AUTO_LOGIN_UMASK:-$DEFAULT_LOGIN_UMASK}"
-    normalize_octal_umask "$desired_umask" >/dev/null 2>&1 || { error "Invalid umask '$desired_umask'"; record_check "LOGIN_UMASK" "FAIL" "Invalid umask '$desired_umask'"; section_done "10a"; return 0; }
-    desired_umask=$(normalize_octal_umask "$desired_umask")
-
-    local changed=0
-    local tlogin tprofile tsystemd_system tsystemd_user
-    tlogin=$(mktemp_tracked)
-    if [[ -f "$LOGIN_DEFS_FILE" ]]; then
-        cp "$LOGIN_DEFS_FILE" "$tlogin"
-    else
-        : > "$tlogin"
+    local file old value candidate changed=false unit permissions
+    if ! check_read_only LOGIN_UMASK && ask_yes_no "$(ui 'Dateirechte bei der Anmeldung einschränken?' 'Restrict login file creation permissions?')" y; then
+        for file in "$LOGIN_DEFS_FILE" "$PROFILE_UMASK_FILE"; do
+            candidate=$(mktemp_tracked) || return 1
+            old=""
+            if [[ -f $file ]]; then
+                old=$(awk '/^# managed-mask=/{v=substr($0,16)} tolower($1)=="umask" && $2~/^[0-7]+$/ {v=$2} END {print v}' "$file")
+                if [[ -n $old ]] && ! normalize_octal_umask "$old" >/dev/null; then return 1; fi
+            fi
+            value=$(merge_umask "$old")
+            if [[ $file == "$LOGIN_DEFS_FILE" ]]; then
+                cp "$file" "$candidate" || return 1
+                set_or_append_login_defs_key "$candidate" UMASK "$value" || return 1
+            else
+                # Preserve a more restrictive mask inherited by this shell.
+                write_umask_hook "$value" >"$candidate" || return 1
+            fi
+            permissions=644
+            if [[ -f $file ]]; then
+                permissions=$(stat -c %a "$file") || return 1
+                printf -v permissions '%03o' "$((8#$permissions & 0644))"
+            fi
+            install_managed_file "$file" "$candidate" "$permissions" || [[ $? == 1 ]] || return 1
+        done
     fi
-    set_or_append_login_defs_key "$tlogin" "UMASK" "$desired_umask"
-    if install_managed_file "$LOGIN_DEFS_FILE" "$tlogin" 644; then
-        changed=$((changed+1))
-    fi
-
-    tprofile=$(mktemp_tracked)
-    cat > "$tprofile" <<UMASK_EOF
-# security-script.sh v${SCRIPT_VERSION}
-# Restrictive default permissions for interactive shells.
-umask ${desired_umask}
-UMASK_EOF
-    if install_managed_file "$PROFILE_UMASK_FILE" "$tprofile" 644; then
-        changed=$((changed+1))
-    fi
-
-    tsystemd_system=$(mktemp_tracked)
-    cat > "$tsystemd_system" <<UMASK_EOF
-# security-script.sh v${SCRIPT_VERSION}
-[Manager]
-DefaultUMask=${desired_umask}
-UMASK_EOF
-    if install_managed_file "$SYSTEM_UMASK_SYSTEMD_DROPIN" "$tsystemd_system" 644; then
-        changed=$((changed+1))
-    fi
-
-    tsystemd_user=$(mktemp_tracked)
-    cat > "$tsystemd_user" <<UMASK_EOF
-# security-script.sh v${SCRIPT_VERSION}
-[Manager]
-DefaultUMask=${desired_umask}
-UMASK_EOF
-    if install_managed_file "$USER_UMASK_SYSTEMD_DROPIN" "$tsystemd_user" 644; then
-        changed=$((changed+1))
-    fi
-
-    $DRY_RUN || systemctl daemon-reload >/dev/null 2>&1 || true
-
-    if (( changed > 0 )); then
-        record_check "LOGIN_UMASK" "FIXED" "System-wide default umask set to ${desired_umask}"
-    else
-        record_check "LOGIN_UMASK" "PASS" "System-wide default umask already set to ${desired_umask}"
-    fi
-    section_done "10a"
+    check_read_only SERVICE_UMASK && return 0
+    for unit in "${AUTO_UMASK_UNITS_LIST[@]}"; do
+        [[ $(systemctl show -p LoadState --value "$unit") == loaded ]] || return 1
+        old=$(systemctl show -p UMask --value "$unit") || return 1
+        normalize_octal_umask "$old" >/dev/null || return 1
+        octal_umask_is_restrictive_enough "$old" && continue
+        candidate=$(mktemp_tracked) || return 1
+        printf '[Service]\nUMask=%s\n' "$(merge_umask "$old")" >"$candidate"
+        if install_managed_file "/etc/systemd/system/$unit.d/$UMASK_SERVICE_SUFFIX" "$candidate" 644; then
+            changed=true
+        elif [[ $? != 1 ]]; then return 1; fi
+    done
+    if $changed; then run_cmd SERVICE_UMASK systemctl daemon-reload || return 1; fi
+    return 0
 }
 
 # ============================================================================
 # SECTION 10b: SUID/SGID inventory baseline
 # ============================================================================
 configure_suid_sgid_inventory() {
-    info "${C_BOLD}10b. SUID/SGID inventory baseline${C_RESET}"
-    info "Creates a daily audit-only inventory; it does not remove binaries automatically."
+    info "$(ui 'SUID/SGID-Dateien' 'SUID/SGID inventory')"
+    info "$(ui 'Vergleicht Dateilisten täglich. Alle Programme bleiben erhalten.' 'Compares daily inventories. Binaries are preserved.')"
     is_section_skipped "suid_sgid" && { info "Skipped."; record_check "SUID_SGID_BASELINE" "SKIP" "$(section_skip_record_desc)"; echo; return 0; }
-    ask_yes_no "Install daily SUID/SGID inventory baseline?" "y" || { record_check "SUID_SGID_BASELINE" "SKIP" "User skipped"; echo; return 0; }
-    mark_section_executed
+    ask_yes_no "$(ui 'Täglichen SUID/SGID-Vergleich einrichten?' 'Install daily SUID/SGID inventory baseline?')" "y" || { record_check "SUID_SGID_BASELINE" "SKIP" "User skipped"; echo; return 0; }
 
     local changed=0 dir
     dir=$(dirname "$SUID_SGID_AUDIT_BASELINE")
-    $DRY_RUN || mkdir -p "$dir" 2>/dev/null || true
+    $DRY_RUN || mkdir -p "$dir" || return 1
 
     local tscript tcron tbaseline
     tscript=$(mktemp_tracked)
     cat > "$tscript" <<'SUID_EOF'
 #!/bin/bash
 set -euo pipefail
+umask 077
 BASELINE_FILE="__SUID_BASELINE__"
 REPORT_FILE="__SUID_REPORT__"
 TMP_FILE="$(mktemp)"
@@ -6324,7 +4572,7 @@ find / -xdev \( -perm -4000 -o -perm -2000 \) -type f -printf '%#m %u %g %p\n' 2
 mkdir -p "$(dirname "$BASELINE_FILE")" 2>/dev/null || true
 if [[ ! -s "$BASELINE_FILE" ]]; then
     cp "$TMP_FILE" "$BASELINE_FILE"
-    $DRY_RUN || printf '[%s] Baseline created (%s entries)\n' "$(date '+%F %T')" "$(wc -l < "$BASELINE_FILE")" > "$REPORT_FILE"
+    printf '[%s] Baseline created (%s entries)\n' "$(date '+%F %T')" "$(wc -l < "$BASELINE_FILE")" > "$REPORT_FILE"
     exit 0
 fi
 {
@@ -6336,7 +4584,7 @@ SUID_EOF
     sed -i "s|__SUID_BASELINE__|$SUID_SGID_AUDIT_BASELINE|g; s|__SUID_REPORT__|$SUID_SGID_AUDIT_REPORT|g" "$tscript"
     if install_managed_file "$SUID_SGID_AUDIT_SCRIPT" "$tscript" 700; then
         changed=$((changed+1))
-    fi
+    elif [[ $? != 1 ]]; then return 1; fi
 
     tcron=$(mktemp_tracked)
     cat > "$tcron" <<CRON_EOF
@@ -6345,17 +4593,17 @@ exec "${SUID_SGID_AUDIT_SCRIPT}"
 CRON_EOF
     if install_managed_file "$SUID_SGID_AUDIT_CRON" "$tcron" 700; then
         changed=$((changed+1))
-    fi
+    elif [[ $? != 1 ]]; then return 1; fi
 
     if [[ ! -s "$SUID_SGID_AUDIT_BASELINE" ]]; then
         tbaseline=$(mktemp_tracked)
-        find / -xdev \( -perm -4000 -o -perm -2000 \) -type f -printf '%#m %u %g %p\n' 2>/dev/null | sort > "$tbaseline"
+        find / -xdev \( -perm -4000 -o -perm -2000 \) -type f -printf '%#m %u %g %p\n' 2>/dev/null | sort > "$tbaseline" || return 1
         if install_managed_file "$SUID_SGID_AUDIT_BASELINE" "$tbaseline" 600; then
             changed=$((changed+1))
-        fi
-        printf '[%s] Baseline created (%s entries)\n' "$(date '+%F %T')" "$(wc -l < "$SUID_SGID_AUDIT_BASELINE")" > "$SUID_SGID_AUDIT_REPORT"
+        else return 1; fi
+        $DRY_RUN || printf '[%s] Baseline created (%s entries)\n' "$(date '+%F %T')" "$(wc -l < "$SUID_SGID_AUDIT_BASELINE")" > "$SUID_SGID_AUDIT_REPORT" || return 1
     elif ! $DRY_RUN; then
-        "$SUID_SGID_AUDIT_SCRIPT" >/dev/null 2>&1 || true
+        "$SUID_SGID_AUDIT_SCRIPT" >/dev/null 2>&1 || return 1
     fi
 
     if (( changed > 0 )); then
@@ -6369,23 +4617,43 @@ CRON_EOF
 # ============================================================================
 # SECTION 11: auditd
 # ============================================================================
+audit_rules_verified() {
+    local live key path
+    live=$(auditctl -l 2>/dev/null) || return 1
+    for key in identity perm_mod time_change identity_host module_load; do
+        grep -Eq -- "(^|[[:space:]])(-k[[:space:]]+|(-F[[:space:]]+)?key=)$key([[:space:]]|$)" <<< "$live" || return 1
+    done
+    for path in /etc/login.defs /etc/profile.d /etc/rsyslog.d /etc/default/grub; do
+        [[ ! -e $path ]] || grep -Fq -- "$path" <<< "$live" || return 1
+    done
+}
+assess_audit() {
+    if ! is_package_installed auditd || ! auditd_is_active; then
+        record_check AUDITD FAIL "$(ui 'auditd fehlt oder ist inaktiv' 'auditd missing or inactive')"
+        record_check AUDITD_EXTENDED INFO "$(ui 'Dienst erforderlich' 'Requires active service')"
+        return
+    fi
+    record_check AUDITD PASS "auditd"
+    if ! $AUDIT_LOAD_FAILED && audit_rules_verified; then
+        record_check AUDITD_EXTENDED PASS "$(ui 'Audit-Regeln im Kernel geprüft' 'Kernel audit rules verified')"
+    else
+        record_check AUDITD_EXTENDED FAIL "$(ui 'Aktive Regeln unvollständig oder unbekannt' 'Active audit rules incomplete or unknown')"
+    fi
+}
 configure_auditd() {
-    info "${C_BOLD}11. auditd — Linux Audit Daemon (extended)${C_RESET}"
-    describe_action "auditd"
-    is_section_skipped "auditd" && { info "Skipped."; record_check "AUDITD" "SKIP" "$(section_skip_record_desc)"; echo; return 0; }
-    ask_yes_no "Install/configure auditd?" "y" || { record_check "AUDITD" "SKIP" "User skipped"; echo; return 0; }
-    mark_section_executed
-
-    ensure_packages_installed "auditd" "audispd-plugins" || { record_check "AUDITD" "FAIL" "Package install skipped/failed"; section_done 11; return 0; }
-    ensure_auditd_service_available || warn "auditd.service weiterhin nicht auffindbar. Es wird ein Fallback versucht."
-
-    $DRY_RUN || mkdir -p "$(dirname "$AUDITD_RULES")"
-    local taudit; taudit=$(mktemp_tracked)
+    describe_action auditd
+    ask_yes_no "$(ui 'Audit-Protokollierung einrichten?' 'Configure audit logging?')" y || return 0
+    if ! check_read_only AUDITD; then
+        backup_service auditd || return 1
+        ensure_packages_installed auditd audispd-plugins || return 1
+        ensure_service_running auditd || return 1
+    elif ! auditd_is_active; then return 0; fi
+    check_read_only AUDITD_EXTENDED && return 0
+    local taudit filtered
+    taudit=$(mktemp_tracked) || return 1
+    filtered=$(mktemp_tracked) || return 1
     cat > "$taudit" <<'AUDITD_EOF'
 # auditd extended ruleset — generated by security_script.sh
--D
--b 8192
--f 1
 
 # Identity / auth
 -w /etc/passwd -p wa -k identity
@@ -6476,54 +4744,45 @@ AUDITD_EOF
     append_audit_watch_if_exists "$taudit" "/boot/grub/" "wa" "grub"
     append_audit_watch_if_exists "$taudit" "/boot/grub2/" "wa" "grub"
 
-    install_managed_file "$AUDITD_RULES" "$taudit" 640
-    if $DRY_RUN; then
-        section_done 11
-        return 0
-    fi
-
-    command -v augenrules >/dev/null 2>&1 && augenrules --load >/dev/null 2>&1 && success "Audit rules loaded."
-
-    if auditd_unit_exists; then
-        systemctl enable auditd >/dev/null 2>&1 || true
-        systemctl restart auditd >/dev/null 2>&1 || systemctl start auditd >/dev/null 2>&1 || true
-    elif command -v service >/dev/null 2>&1; then
-        service auditd restart >/dev/null 2>&1 || service auditd start >/dev/null 2>&1 || true
-    fi
-
-    if auditd_is_active; then
-        success "auditd active."
-        record_check "AUDITD" "FIXED" "auditd + extended ruleset"
-        record_check "AUDITD_EXTENDED" "FIXED" "Extended audit coverage applied"
-    else
-        error "auditd could not start."
-        if auditd_unit_exists; then
-            warn "$(tr_msg auditd_check_hint)"
-            record_check "AUDITD" "FAIL" "auditd installed but failed to start"
-        else
-            warn "auditd.service fehlt weiterhin. Wahrscheinlich Packaging-/Umgebungsproblem."
-            record_check "AUDITD" "FAIL" "auditd package present but no service unit"
+    local rule path arch
+    arch=$(uname -m)
+    while IFS= read -r rule; do
+        if [[ $rule == '-w '* ]]; then
+            path=${rule#-w }; path=${path%% *}
+            [[ -e $path ]] || continue
         fi
+        if [[ $arch != x86_64 && $rule == *arch=b32* ]]; then continue; fi
+        printf '%s\n' "$rule"
+    done < "$taudit" > "$filtered" || return 1
+    install_managed_file "$AUDITD_RULES" "$filtered" 640 || [[ $? == 1 ]] || return 1
+    $DRY_RUN && return 0
+    if ! augenrules --load || ! audit_rules_verified; then
+        AUDIT_LOAD_FAILED=true
+        restore_file "$AUDITD_RULES" && augenrules --load || warn "$(ui 'Audit-Regeln manuell prüfen' 'Review audit rules manually')"
+        error "$(ui 'Audit-Regeln nicht aktiv' 'Audit rule loading failed')"
+        return 1
     fi
-    print_auditd_observability_info
-    section_done 11
 }
 
 # ============================================================================
 # SECTION 12: AIDE
 # ============================================================================
 configure_aide() {
-    info "${C_BOLD}12. AIDE — File Integrity Monitoring${C_RESET}"
+    info "$(ui 'Dateiüberwachung mit AIDE' 'AIDE file integrity monitoring')"
     describe_action "aide"
     is_section_skipped "aide" && { info "Skipped."; record_check "AIDE" "SKIP" "$(section_skip_record_desc)"; echo; return 0; }
-    ask_yes_no "Install/configure AIDE?" "y" || { record_check "AIDE" "SKIP" "User skipped"; echo; return 0; }
-    mark_section_executed
+    ask_yes_no "$(ui 'Dateiüberwachung mit AIDE einrichten?' 'Install/configure AIDE?')" "y" || { record_check "AIDE" "SKIP" "User skipped"; echo; return 0; }
 
-    ensure_packages_installed "aide" "aide-common" || { record_check "AIDE" "FAIL" "Package install skipped/failed"; section_done 12; return 0; }
+    ensure_packages_installed aide aide-common || return 1
     $DRY_RUN && { dry_run_echo "AIDE init with resolved config + setup cron"; section_done 12; return 0; }
 
     local promoted_db="" init_rc=0
     if ! aide_baseline_exists; then
+        promoted_db=$(aide_input_path) || return 1
+        if [[ -e $promoted_db || -L $promoted_db ]]; then
+            error "$(ui 'Vorhandene AIDE-Datenbank unlesbar. Bitte manuell prüfen.' 'Cannot verify existing AIDE database. Review manually.') $promoted_db"
+            return 1
+        fi
         if aide_init_running; then
             warn "AIDE init is already running in the background. Not starting a second one."
             print_aide_observability_info
@@ -6535,7 +4794,7 @@ configure_aide() {
         info "Initializing AIDE database (may take several minutes; Ctrl+C cancels safely)..."
         [[ "$AIDE_INIT_TIMEOUT" == "0" ]] && info "AIDE timeout disabled for this profile/run."
 
-        if ! run_aide_init_command; then
+        if run_aide_init_command; then :; else
             init_rc=$?
             if (( init_rc == 124 )); then
                 error "AIDE init timed out after ${AIDE_INIT_TIMEOUT}s. See $AIDE_INIT_LOG"
@@ -6549,7 +4808,7 @@ configure_aide() {
             return 1
         fi
 
-        promoted_db="$(aide_list_candidate_paths | awk '/aide\.db/ && $0 !~ /\.new(\.gz)?$/ {print; exit}')"
+        promoted_db=$(aide_input_path)
         if [[ -z "$promoted_db" ]]; then
             error "AIDE init failed or no usable baseline was created. See $AIDE_INIT_LOG"
             tail -n 30 "$AIDE_INIT_LOG" 2>/dev/null || true
@@ -6561,79 +4820,44 @@ configure_aide() {
 
         success "AIDE database initialized: $promoted_db"
         log_change "AIDE_DB_INITIALIZED:$promoted_db"
-        txlog "FILE_ADDED" "$promoted_db"
+        txlog "AIDE_INITIALIZED" "$promoted_db"
     else
         success "AIDE database exists."
         describe_detail "aide_reinit"
-        ask_yes_no "Re-initialize database (replaces baseline)?" "n" && {
-            if ! run_aide_init_command; then
+        ask_yes_no "$(ui 'Referenzdatenbank neu aufbauen und ersetzen?' 'Re-initialize database (replaces baseline)?')" "n" && {
+            if run_aide_init_command; then success "AIDE"; else
                 init_rc=$?
                 if (( init_rc == 124 )); then
                     warn "AIDE re-initialization timed out after ${AIDE_INIT_TIMEOUT}s."
                 else
                     warn "AIDE re-initialization failed. See $AIDE_INIT_LOG"
                 fi
-            else
-                success "Database re-initialized."
+                return 1
             fi
         }
     fi
 
-    [[ ! -f "$AIDE_CRON" ]] && {
+    if [[ ! -f $AIDE_CRON ]] || grep -qF "generated by security_script.sh" "$AIDE_CRON"; then
         local taidecron; taidecron=$(mktemp_tracked)
         cat > "$taidecron" << 'AIDE_EOF'
 #!/bin/bash
 # AIDE daily check — generated by security_script.sh
-LOG="/var/log/aide-check.log"
-REPORT="/var/log/aide-report-$(date +%Y%m%d).log"
-CFG_AUTO="/var/lib/aide/aide.conf.autogenerated"
-CFG_STATIC="/etc/aide/aide.conf"
-HELPER="$(command -v update-aide.conf 2>/dev/null || true)"
-
-aide_fallback_refresh() {
-    local tmp file
-    [[ -f "$CFG_STATIC" ]] || return 1
-    mkdir -p /var/lib/aide /etc/aide/aide.conf.d >/dev/null 2>&1 || true
-    tmp=$(mktemp) || return 1
-    cat "$CFG_STATIC" > "$tmp" || { rm -f "$tmp"; return 1; }
-    if [[ -d /etc/aide/aide.conf.d ]]; then
-        while IFS= read -r file; do
-            [[ -f "$file" ]] || continue
-            printf '
-# --- merged from %s ---
-' "$file" >> "$tmp"
-            if [[ -x "$file" ]]; then
-                "$file" >> "$tmp" 2>> "$LOG" || { rm -f "$tmp"; return 1; }
-            else
-                cat "$file" >> "$tmp" || { rm -f "$tmp"; return 1; }
-            fi
-            printf '
-' >> "$tmp"
-        done < <(find /etc/aide/aide.conf.d -maxdepth 1 -type f | sort)
-    fi
-    install -m 600 "$tmp" "$CFG_AUTO" || { rm -f "$tmp"; return 1; }
-    rm -f "$tmp"
-}
-
-echo "=== AIDE $(date) ===" >> "$LOG"
-if [[ -n "$HELPER" ]]; then
-    "$HELPER" >/dev/null 2>&1 || true
-else
-    aide_fallback_refresh >/dev/null 2>&1 || true
-fi
-if [[ -f "$CFG_AUTO" ]]; then
-    nice -n 19 ionice -c3 aide --config="$CFG_AUTO" --check 2>&1 | tee "$REPORT" >> "$LOG"
-elif [[ -f "$CFG_STATIC" ]]; then
-    nice -n 19 ionice -c3 aide --config="$CFG_STATIC" --check 2>&1 | tee "$REPORT" >> "$LOG"
-else
-    nice -n 19 ionice -c3 aide --check 2>&1 | tee "$REPORT" >> "$LOG"
-fi
-grep -q "changed\|added\|removed" "$REPORT" 2>/dev/null && echo "AIDE ALERT on $(hostname) at $(date)" | mail -s "AIDE Alert: $(hostname)" root 2>/dev/null || true
-find /var/log -name "aide-report-*.log" -mtime +30 -delete 2>/dev/null || true
+umask 077
+set -uo pipefail
+report="/var/log/security-script/aide-report-$(date +%Y%m%d).log"
+cfg=/etc/aide/aide.conf
+if command -v update-aide.conf >/dev/null; then update-aide.conf || exit 1; fi
+if [[ -f /var/lib/aide/aide.conf.autogenerated ]]; then cfg=/var/lib/aide/aide.conf.autogenerated; fi
+rc=0
+nice -n 19 aide --config="$cfg" --check >"$report" 2>&1 || rc=$?
+install -d -m 700 /var/log/security-script
+printf '%s exit=%d\n' "$(date -u +%FT%TZ)" "$rc" > /var/log/security-script/aide-status
+if (( rc )); then logger -t aide "Review $report (exit $rc)"; fi
+find /var/log/security-script -maxdepth 1 -name 'aide-report-*.log' -type f -mtime +30 -delete
+exit "$rc"
 AIDE_EOF
-        install_managed_file "$AIDE_CRON" "$taidecron" 755
-        success "AIDE cron job installed."
-    }
+        install_managed_file "$AIDE_CRON" "$taidecron" 755 || [[ $? == 1 ]] || return 1
+    fi
 
     if aide_baseline_exists; then
         record_check "AIDE" "FIXED" "AIDE + daily cron active"
@@ -6647,10 +4871,10 @@ AIDE_EOF
 
 
 # ============================================================================
-# SECTION 13: AppArmor (from ChatGPT v4.1.0 — NEW in v5)
+# SECTION 13: AppArmor
 # ============================================================================
 configure_apparmor_enforce() {
-    info "${C_BOLD}13. AppArmor — Enforce Mode${C_RESET}"
+    info "AppArmor"
     describe_action "apparmor"
     is_section_skipped "apparmor" && { info "Skipped."; echo; return 0; }
 
@@ -6660,24 +4884,25 @@ configure_apparmor_enforce() {
         if $AUTO_MODE; then
             [[ "${AUTO_APPARMOR_ENFORCE:-false}" == "true" ]] && force_enforce=true
         else
-            ask_yes_no "Force AppArmor enforce anyway on this container host?" "n" && force_enforce=true || true
+            ask_yes_no "$(ui 'AppArmor-Profile auf dem Containerhost trotzdem erzwingen?' 'Force AppArmor enforce anyway on this container host?')" "n" && force_enforce=true || true
         fi
         $force_enforce || { info "AppArmor enforce skipped on container host."; echo; return 0; }
     else
         local enforce="${AUTO_APPARMOR_ENFORCE:-false}"
-        [[ "$enforce" == "false" ]] && ! $AUTO_MODE &&             ask_yes_no "Set all AppArmor profiles to enforce mode?" "n" ||             { [[ "$enforce" != "true" ]] && { info "AppArmor enforce skipped."; echo; return 0; }; }
+        [[ "$enforce" == "false" ]] && ! $AUTO_MODE &&             ask_yes_no "$(ui 'Alle AppArmor-Profile erzwingen?' 'Set all AppArmor profiles to enforce mode?')" "n" ||             { [[ "$enforce" != "true" ]] && { info "AppArmor enforce skipped."; echo; return 0; }; }
     fi
 
-    command -v aa-enforce >/dev/null 2>&1 || ensure_packages_installed "apparmor-utils" || return 0
+    command -v aa-enforce >/dev/null 2>&1 || ensure_packages_installed "apparmor-utils" || return 1
     $DRY_RUN && { dry_run_echo "aa-enforce /etc/apparmor.d/*"; section_done 13; return 0; }
 
     local complain_profiles; complain_profiles=$(aa-status 2>/dev/null | grep "profiles are in complain mode" | grep -oP '^\d+' || echo "0")
     (( ${complain_profiles:-0} == 0 )) && { success "No profiles in complain mode."; record_check "APPARMOR" "PASS" "All currently loaded profiles enforced"; section_done 13; return 0; }
 
     info "Setting ${complain_profiles} complain profile(s) to enforce..."
+    txlog MANUAL "AppArmor · aa-status" || return 1
     aa-enforce /etc/apparmor.d/* 2>/dev/null && {
         success "AppArmor: all profiles set to enforce."; record_check "APPARMOR" "FIXED" "All currently loaded profiles enforced"
-    } || { warn "Some profiles could not be enforced (check aa-status)."; record_check "APPARMOR" "FAIL" "Enforce partially failed"; }
+    } || { warn "Some profiles could not be enforced (check aa-status)."; record_check "APPARMOR" "FAIL" "Enforce partially failed"; return 1; }
     section_done 13
 }
 
@@ -6685,519 +4910,391 @@ configure_apparmor_enforce() {
 # SECTION 14: Filesystem Hardening
 # ============================================================================
 configure_filesystem_hardening() {
-    info "${C_BOLD}14. Filesystem Hardening — /tmp, /dev/shm${C_RESET}"
-    describe_action "filesystem"
-    is_section_skipped "fstab" && { info "Skipped."; echo; return 0; }
-    describe_detail "filesystem_mountopts"
-    ask_yes_no "Harden tmpfs mount options (noexec,nosuid,nodev)?" "y" || { echo; return 0; }
-
-    local issues_found=0 fstab="/etc/fstab"
-    backup_file "$fstab"
-
-    harden_tmpfs_mount() {
-        local mp="$1"
-        local required=("noexec" "nosuid" "nodev")
-        local entry; entry=$(grep -E "^\S+\s+${mp}\s" "$fstab" 2>/dev/null | head -1 || true)
-
-        if [[ -z "$entry" ]]; then
-            mountpoint -q "$mp" 2>/dev/null || { info "  $mp not mounted, skip."; return; }
-            ask_yes_no "  Add $mp to fstab with noexec,nosuid,nodev?" "y" && {
-                $DRY_RUN && dry_run_echo "Add tmpfs $mp to fstab" || {
-                    echo "tmpfs $mp tmpfs defaults,noexec,nosuid,nodev 0 0" >> "$fstab"
-                    log_change "MODIFIED:$fstab ($mp added)"; txlog "FILE_ADDED" "$fstab"
-                    mount -o remount "$mp" 2>/dev/null || true
-                    success "  $mp added to fstab."
-                }; issues_found=$((issues_found+1))
-            }
-            return
+    describe_action filesystem
+    local candidate point
+    candidate=$(mktemp_tracked) || return 1
+    cp /etc/fstab "$candidate" || return 1
+    for point in /tmp /dev/shm /var/tmp; do
+        if ! awk -v p="$point" '$2==p && $3=="tmpfs"{ok=1} END{exit !ok}' "$candidate"; then
+            warn "$point · $(ui 'Kein eigener tmpfs-Eintrag, manuell prüfen' 'No explicit tmpfs entry, review manually')"
+            continue
         fi
-
-        local opts; opts=$(echo "$entry" | awk '{print $4}')
-        local missing=()
-        for opt in "${required[@]}"; do echo "$opts" | grep -q "$opt" || missing+=("$opt"); done
-        [[ ${#missing[@]} -eq 0 ]] && { success "  $mp: all options OK."; return; }
-
-        issues_found=$((issues_found+1))
-        warn "  $mp missing: ${missing[*]}"
-        describe_detail "filesystem_mountopts"
-        ask_yes_no "  Add ${missing[*]} to $mp in fstab?" "y" && {
-            $DRY_RUN && dry_run_echo "Update $mp in fstab" || {
-                local new_opts
-                new_opts="${opts},$(IFS=','; echo "${missing[*]}")"
-                local mp_esc; mp_esc=$(printf '%s\n' "$mp" | sed 's/[]\/$*.^[]/\\&/g')
-                sed -i "s|\(\S\+\s\+${mp_esc}\s\+\S\+\s\+\)${opts}|\1${new_opts}|" "$fstab"
-                mount -o remount "$mp" 2>/dev/null || warn "Remount failed (will apply on next boot)."
-                success "  $mp updated in fstab."; log_change "MODIFIED:$fstab ($mp +${missing[*]})"
-            }
-        }
-    }
-
-    harden_tmpfs_mount "/tmp"
-    harden_tmpfs_mount "/dev/shm"
-    harden_tmpfs_mount "/var/tmp"
-
-    (( issues_found == 0 )) && record_check "FSTAB_HARDENING" "PASS" "/tmp + /dev/shm hardened" \
-        || record_check "FSTAB_HARDENING" "FIXED" "${issues_found} mount option(s) fixed"
-    section_done 14
+        ask_yes_no "$point · noexec,nosuid,nodev?" n || continue
+        awk -v p="$point" '
+            $2==p && $3=="tmpfs" {
+                n=split("noexec,nosuid,nodev",a,",")
+                for(i=1;i<=n;i++) if(index("," $4 ",","," a[i] ",")==0) $4=$4 "," a[i]
+            } {print}
+        ' "$candidate" >"$candidate.next" && mv "$candidate.next" "$candidate" || return 1
+    done
+    cmp -s /etc/fstab "$candidate" && return 0
+    findmnt --verify --tab-file "$candidate" || return 1
+    install_managed_file /etc/fstab "$candidate" 644 || return 1
+    info "$(ui 'Wirksam beim nächsten Einhängen' 'Effective on next mount')"
 }
 
 # ============================================================================
 # SECTION 15: Kernel Module Blacklist
 # ============================================================================
 configure_module_blacklist() {
-    info "${C_BOLD}15. Kernel Module Blacklist (CIS)${C_RESET}"
+    info "$(ui 'Kernelmodule sperren' 'Kernel module blacklist')"
     describe_action "modules"
     is_section_skipped "modules" && { info "Skipped."; echo; return 0; }
     describe_detail "modules_blacklist"
-    ask_yes_no "Blacklist unused kernel modules?" "y" || { record_check "MODULE_BLACKLIST" "SKIP" "User skipped"; echo; return 0; }
+    ask_yes_no "$(ui 'Ungenutzte Module sperren?' 'Blacklist unused modules?')" n || { record_check "MODULE_BLACKLIST" "SKIP" "User skipped"; echo; return 0; }
 
-    local mods=("cramfs" "freevxfs" "jffs2" "hfs" "hfsplus" "udf" "squashfs" "dccp" "sctp" "rds" "tipc")
+    local mods=("cramfs" "freevxfs" "jffs2" "hfs" "hfsplus" "udf" "dccp" "sctp" "rds" "tipc")
 
     $DRY_RUN || mkdir -p "$(dirname "$MODPROBE_BLACKLIST")"
     local tmod; tmod=$(mktemp_tracked)
     {
         echo "# Kernel module blacklist — generated by security_script.sh v${SCRIPT_VERSION}"
-        echo "# $(date) — CIS Linux Benchmark"; echo
+        echo
         for m in "${mods[@]}"; do
+            [[ ! -e /sys/module/$m ]] || continue
             echo "blacklist $m"; echo "install $m /bin/true"; echo
         done
     } > "$tmod"
-    install_managed_file "$MODPROBE_BLACKLIST" "$tmod" 644
-    ! $DRY_RUN && command -v update-initramfs >/dev/null 2>&1 && update-initramfs -u 2>/dev/null && success "initramfs updated." || true
-    success "${#mods[@]} modules blacklisted."; info "Full effect after reboot."
-    record_check "MODULE_BLACKLIST" "FIXED" "${#mods[@]} modules blacklisted"
+    install_managed_file "$MODPROBE_BLACKLIST" "$tmod" 644 || [[ $? == 1 ]] || return 1
+    if ! $DRY_RUN && command -v update-initramfs >/dev/null; then update-initramfs -u || return 1; fi
+    info "$(ui 'Auswirkung nach Neustart prüfen.' 'Verify after reboot.')"
     section_done 15
 }
 
 # ============================================================================
 # SECTION 16: Core Dump Disabling
 # ============================================================================
+core_dump_policy_active() {
+    local pattern
+    [[ "$(get_effective_sysctl_config fs.suid_dumpable)" == 0 ]] || return 1
+    grep -Eq '^[[:space:]]*\*[[:space:]]+(hard|-)[[:space:]]+core[[:space:]]+0([[:space:]]|$)' \
+        /etc/security/limits.conf /etc/security/limits.d/*.conf 2>/dev/null || return 1
+    pattern=$(get_effective_sysctl_config kernel.core_pattern)
+    case "$pattern" in
+        '|/bin/false'|'|/usr/bin/false') return 0 ;;
+        '|'*/systemd-coredump*)
+            systemd-analyze cat-config systemd/coredump.conf 2>/dev/null | awk -F= '
+                {gsub(/[[:space:]]/, "")}
+                /^\[/ {section=($0=="[Coredump]")}
+                section && $1=="Storage" {storage=$2}
+                section && $1=="ProcessSizeMax" {size=$2}
+                END {exit !(storage=="none" && size=="0")}'
+            ;;
+        '|'*|not_set|'') return 1 ;;
+        *) return 0 ;;
+    esac
+}
+
 configure_core_dumps() {
-    info "${C_BOLD}16. Core Dump Disabling${C_RESET}"
-    describe_action "coredumps"
-    is_section_skipped "coredumps" && { info "Skipped."; echo; return 0; }
-
-    local core_sysctl; core_sysctl=$(get_effective_sysctl_config "fs.suid_dumpable")
-    local limits_ok=false
-    grep -qE '^\s*\*\s+hard\s+core\s+0' "$LIMITS_CONF" 2>/dev/null && limits_ok=true
-
-    [[ "$core_sysctl" == "0" ]] && $limits_ok && {
-        success "Core dumps already disabled."; record_check "CORE_DUMPS" "PASS" "Core dumps disabled"
-        section_done 16; return 0
-    }
-
-    describe_detail "coredumps_disable"
-    ask_yes_no "Disable core dumps?" "y" || { section_done 16; return 0; }
-    $DRY_RUN && { dry_run_echo "Write limits + sysctl for core dump disable"; section_done 16; return 0; }
-
-    mkdir -p "$(dirname "$LIMITS_CONF")"
-    backup_file "$LIMITS_CONF"
-    { echo "# Core dump prevention — security_script.sh v${SCRIPT_VERSION}"; echo "* soft core 0"; echo "* hard core 0"; } > "$LIMITS_CONF"
-    chmod 644 "$LIMITS_CONF"; log_change "ADDED_FILE:$LIMITS_CONF"; txlog "FILE_ADDED" "$LIMITS_CONF"
-
-    local sf="$SYSCTL_CONFIG_FILE"
-    [[ -f "$sf" ]] || touch "$sf"
-    grep -q "fs.suid_dumpable" "$sf"     || echo "fs.suid_dumpable = 0"         >> "$sf"
-    grep -q "kernel.core_pattern" "$sf"  || echo "kernel.core_pattern = |/bin/false" >> "$sf"
-    sysctl -w fs.suid_dumpable=0 >/dev/null 2>&1 && success "fs.suid_dumpable=0 applied." || true
-
-    local coredump_conf="/etc/systemd/coredump.conf"
-    [[ -f "$coredump_conf" ]] && {
-        backup_file "$coredump_conf"
-        sed -i '/^\s*#\?\s*Storage\s*=/d' "$coredump_conf"
-        sed -i '/^\[Coredump\]/a Storage=none' "$coredump_conf"
-        systemctl daemon-reload 2>/dev/null || true
-    }
-    success "Core dumps disabled (limits.conf + sysctl + systemd-coredump)."
-    record_check "CORE_DUMPS" "FIXED" "Core dumps disabled"
+    is_section_skipped coredumps && return 0
+    check_read_only CORE_DUMPS && return 0
+    core_dump_policy_active && return 0
+    local candidate current pattern target="/etc/systemd/coredump.conf.d/99-security-script.conf"
+    current=$(get_effective_sysctl_config fs.suid_dumpable)
+    pattern=$(get_effective_sysctl_config kernel.core_pattern)
+    case "$pattern" in
+        '|'*/systemd-coredump*|'|/bin/false'|'|/usr/bin/false') ;;
+        '|'*|not_set|'') warn "$(ui 'Externen Dump-Handler separat prüfen.' 'Review the external dump handler separately.')" ;;
+    esac
+    ask_yes_no "$(ui 'Core-Limits für neue Anmeldungen und Dump-Schutz einrichten?' 'Configure core limits for new logins and dump protection?')" y || return 0
+    candidate=$(mktemp_tracked) || return 1
+    printf '%s\n' '* soft core 0' '* hard core 0' > "$candidate" || return 1
+    install_policy_file "$LIMITS_CONF" "$candidate" || return 1
+    if [[ "$pattern" == '|'*/systemd-coredump* ]]; then
+        candidate=$(mktemp_tracked) || return 1
+        printf '%s\n' '[Coredump]' 'Storage=none' 'ProcessSizeMax=0' > "$candidate" || return 1
+        install_policy_file "$target" "$candidate" || return 1
+    fi
+    if [[ "$current" =~ ^[12]$ ]]; then apply_sysctl_changes fs.suid_dumpable=0 || return 1; fi
+    $DRY_RUN && return 0
+    core_dump_policy_active || { warn "$(ui 'Core-Dump-Schutz unvollständig.' 'Core dump policy incomplete.')"; return 1; }
     section_done 16
 }
 
 # ============================================================================
-# SECTION 17: PAM Hardening — ROCK SOLID REWRITE
-#
-# Strategy:
-# 1. pwquality: only modifies /etc/security/pwquality.conf — safe, no PAM stack touch
-# 2. faillock: uses /etc/security/faillock.conf (modern Debian/Ubuntu approach)
-#    pam_faillock is already in the PAM stack on modern Debian/Ubuntu via pam-auth-update
-#    We only configure the PARAMETERS, not the stack itself
-# 3. Root lock: explicit user confirmation required even in auto mode
-# 4. After EVERY PAM change: sudo smoke test + auto-rollback on failure
+# SECTION 17: PAM policy for modules already in use
+# Keep the account database intact and protect policy changes with the login timer.
 # ============================================================================
-configure_pam_hardening() {
-    info "${C_BOLD}17. PAM Hardening${C_RESET}"
-    describe_action "pam"
-    is_section_skipped "pam" && { info "Skipped."; echo; return 0; }
-    ask_yes_no "Configure PAM hardening?" "y" || { echo; return 0; }
-
-    if $DRY_RUN; then
-        dry_run_echo "Review password quality, faillock and root lock without changing PAM"
-        return 0
-    fi
-
-    # --- 17a: Password Quality (pwquality.conf only — no PAM stack touch) ---
-    info "17a. Password complexity (pwquality.conf)..."
-    describe_detail "pam_pwquality"
-    if ensure_packages_installed "libpam-pwquality"; then
-        backup_file "$PWQUALITY_CONF"
-        $DRY_RUN && dry_run_echo "Configure $PWQUALITY_CONF" || {
-            declare -A pwq=(
-                ["minlen"]="14"    ["dcredit"]="-1"    ["ucredit"]="-1"
-                ["ocredit"]="-1"   ["lcredit"]="-1"    ["maxrepeat"]="3"
-                ["difok"]="7"      ["gecoscheck"]="1"  ["dictcheck"]="1"
-            )
-            local k v
-            for k in "${!pwq[@]}"; do
-                v="${pwq[$k]}"
-                [[ -f "$PWQUALITY_CONF" ]] && grep -qE "^\s*#?\s*${k}\s*=" "$PWQUALITY_CONF" \
-                    && sed -i -E "s|^\s*#?\s*${k}\s*=.*|${k} = ${v}|" "$PWQUALITY_CONF" \
-                    || echo "${k} = ${v}" >> "$PWQUALITY_CONF"
-            done
-            log_change "MODIFIED:$PWQUALITY_CONF"; txlog "FILE_ADDED" "$PWQUALITY_CONF"
-            success "  pwquality: minlen=14, complexity enforced."
-        }
-        record_check "PAM_PWQUALITY" "FIXED" "pwquality: minlen=14"
-    else
-        record_check "PAM_PWQUALITY" "FAIL" "libpam-pwquality install failed"
-    fi
-
-    # --- 17b: Account lockout via faillock.conf (SAFE — no PAM stack injection) ---
-    info "17b. Account lockout (faillock.conf — no PAM stack injection)..."
-    info "  Modern Debian/Ubuntu: pam_faillock is activated via pam-auth-update."
-    info "  We only configure the parameters in /etc/security/faillock.conf."
-
-    describe_detail "pam_faillock"
-    ask_yes_no "  Configure pam_faillock parameters (deny=5, unlock_time=900)?" "y" && {
-        $DRY_RUN && dry_run_echo "Configure $FAILLOCK_CONF" || {
-            # Ensure libpam-modules is installed (pam_faillock comes with it on Ubuntu 22+)
-            # On older systems, ensure faillock.conf exists
-            if [[ ! -f "$FAILLOCK_CONF" ]]; then
-                info "  Creating $FAILLOCK_CONF..."
-                mkdir -p "$(dirname "$FAILLOCK_CONF")"
-                local tfail; tfail=$(mktemp_tracked)
-                cat > "$tfail" <<'FAILLOCK_EOF'
-# faillock.conf — generated by security_script.sh
-# Parameters for pam_faillock.so
-deny = 5
-fail_interval = 900
-unlock_time = 900
-silent
-audit
-FAILLOCK_EOF
-                install_managed_file "$FAILLOCK_CONF" "$tfail" 644
-                success "  $FAILLOCK_CONF created."
-            else
-                backup_file "$FAILLOCK_CONF"
-                declare -A fc_params=(["deny"]="5" ["fail_interval"]="900" ["unlock_time"]="900")
-                local fk fv
-                for fk in "${!fc_params[@]}"; do
-                    fv="${fc_params[$fk]}"
-                    grep -qE "^\s*#?\s*${fk}\s*=" "$FAILLOCK_CONF" \
-                        && sed -i -E "s|^\s*#?\s*${fk}\s*=.*|${fk} = ${fv}|" "$FAILLOCK_CONF" \
-                        || echo "${fk} = ${fv}" >> "$FAILLOCK_CONF"
-                done
-                log_change "MODIFIED:$FAILLOCK_CONF"
-                success "  $FAILLOCK_CONF updated."
-            fi
-
-            # Activate pam_faillock via pam-auth-update (Debian/Ubuntu native — SAFE)
-            if command -v pam-auth-update >/dev/null 2>&1; then
-                # Check if faillock profile exists
-                if [[ -f /usr/share/pam-configs/faillock ]]; then
-                    pam-auth-update --enable faillock 2>/dev/null && \
-                        success "  pam_faillock activated via pam-auth-update." || \
-                        warn "  pam-auth-update --enable faillock failed (may already be active)."
-                else
-                    info "  No pam-configs/faillock profile found."
-                    info "  pam_faillock will use faillock.conf parameters when the module is in the stack."
-                    info "  On Ubuntu 22.04+: pam_faillock is active by default via pam-configs/faillock."
-                fi
-                # Smoke test — critical safety check
-                sudo_smoke_test "/etc/pam.d/common-auth" || {
-                    error "PAM smoke test failed after pam-auth-update! Rolling back."
-                    pam-auth-update --disable faillock 2>/dev/null || true
-                    return 1
-                }
-            else
-                info "  pam-auth-update not found — faillock.conf parameters set but manual PAM config may be needed."
-            fi
-        }
-        record_check "PAM_FAILLOCK" "FIXED" "faillock.conf: deny=5, unlock=900s"
-    } || record_check "PAM_FAILLOCK" "SKIP" "User skipped faillock"
-
-    # --- 17c: Root account lock ---
-    info "17c. Root account lock..."
-    if passwd -S root 2>/dev/null | grep -qE "^root\s+L"; then
-        success "  Root account already locked."
-        record_check "ROOT_LOCKED" "PASS" "root locked"
-    else
-        warn "  Root account is NOT locked."
-        warn "  Ensure you have sudo access BEFORE locking root!"
-
-        # Safety check: verify sudo works NOW before even offering to lock root
-        if sudo -n true 2>/dev/null || groups "${SUDO_USER:-$(whoami)}" 2>/dev/null | grep -qE '\b(sudo|wheel|admin)\b'; then
-            describe_detail "root_lock"
-            if ask_yes_no "  Lock root account (passwd -l root)? [REQUIRES WORKING SUDO]" "y"; then
-                # One final sudo test
-                if sudo true 2>/dev/null; then
-                    $DRY_RUN && dry_run_echo "passwd -l root" || {
-                        passwd -l root && {
-                            success "  Root account locked."
-                            log_change "ROOT_LOCKED"; txlog "ROOT_LOCKED" "root"
-                            record_check "ROOT_LOCKED" "FIXED" "root account locked"
-                        } || { error "passwd -l root failed."; record_check "ROOT_LOCKED" "FAIL" "Lock failed"; }
-                    }
-                else
-                    error "  Sudo not working — NOT locking root. Fix sudo first!"
-                    record_check "ROOT_LOCKED" "FAIL" "sudo not working — root NOT locked"
-                fi
-            else
-                record_check "ROOT_LOCKED" "SKIP" "User declined root lock"
-            fi
-        else
-            error "  Cannot verify sudo access — NOT locking root (safety abort)."
-            record_check "ROOT_LOCKED" "FAIL" "sudo not verified — root NOT locked for safety"
-        fi
-    fi
-    section_done 17
+pam_active_line() {
+    local service="$1" kind="$2" module="$3"
+    awk -v kind="$kind" -v module="$module" '
+        $1==kind { sub(/#.*/, ""); for(i=3;i<=NF;i++) if ($i==module) print }
+    ' "/etc/pam.d/$service" 2>/dev/null
 }
 
-# ============================================================================
-# SECTION 18: Login Banners
-# ============================================================================
-configure_login_banners() {
-    info "${C_BOLD}18. Login Banners${C_RESET}"
-    describe_action "banners"
-    is_section_skipped "banners" && { info "Skipped."; echo; return 0; }
-    describe_detail "banners_apply"
-    ask_yes_no "Configure login banners (compliance requirement)?" "y" || { record_check "LOGIN_BANNER" "SKIP" "User skipped"; echo; return 0; }
+pam_quality_active() {
+    local line
+    line=$(pam_active_line common-password password pam_pwquality.so)
+    [[ "$line" =~ ^[[:space:]]*password[[:space:]]+(requisite|required)[[:space:]] &&
+       "$line" != *"minlen="* && "$line" != *"conf="* &&
+       "$line" != *"enforcing=0"* && "$line" != *"local_users_only"* ]] &&
+       ! grep -Eq '^[[:space:]]*minlen[[:space:]]*=' /etc/security/pwquality.conf.d/*.conf 2>/dev/null &&
+       ! grep -Eq '^[[:space:]]*enforcing[[:space:]]*=[[:space:]]*0' "$PWQUALITY_CONF" /etc/security/pwquality.conf.d/*.conf 2>/dev/null
+}
 
-    $DRY_RUN && { dry_run_echo "Write SSH pre-login banner and avoid duplicate MOTD banner"; section_done 18; return 0; }
+pam_faillock_active() {
+    local auth account
+    auth=$(pam_active_line common-auth auth pam_faillock.so)
+    account=$(pam_active_line common-account account pam_faillock.so)
+    [[ "$auth" == *authfail* && ( "$auth" == *authsucc* || "$auth" == *preauth* || -n "$account" ) &&
+       ! "$auth $account" =~ (deny|unlock_time|fail_interval|conf)= ]]
+}
 
-    local banner_text
-    banner_text=$(cat <<'BANNER'
-***************************************************************************
-                         AUTHORIZED ACCESS ONLY
+pam_setting() {
+    awk -v name="$2" -F= '
+        /^[[:space:]]*#/ { next }
+        { gsub(/[[:space:]]/, "", $1); sub(/#.*/, "", $2); gsub(/[[:space:]]/, "", $2) }
+        $1==name { v=$2 }
+        END {if (v ~ /^[0-9]+$/) print v+0}
+    ' "$1" 2>/dev/null
+}
 
-This system is for authorized users only. All activity may be monitored
-and recorded. By accessing this system, you consent to such monitoring.
-Unauthorized access or use may result in civil and criminal penalties.
-
-Disconnect immediately if you are not an authorized user.
-***************************************************************************
-BANNER
-)
-    local tbanner
-    tbanner=$(mktemp_tracked)
-    printf '%s
-' "$banner_text" > "$tbanner"
-    install_managed_file "$BANNER_FILE" "$tbanner" 644
-    success "  $BANNER_FILE written (SSH pre-login banner)."
-
-    if [[ -f "$MOTD_FILE" ]] && grep -q "AUTHORIZED ACCESS ONLY" "$MOTD_FILE" 2>/dev/null; then
-        if [[ -f "${MOTD_FILE}${BACKUP_SUFFIX}" ]]; then
-            restore_file "$MOTD_FILE"
-            success "  $MOTD_FILE restored to avoid duplicate post-login banner."
-        else
-            : > "$MOTD_FILE"
-            chmod 644 "$MOTD_FILE" 2>/dev/null || true
-            success "  $MOTD_FILE cleared to avoid duplicate post-login banner."
-        fi
+assess_pam_access() {
+    local minlen deny interval unlock state
+    minlen=$(pam_setting "$PWQUALITY_CONF" minlen)
+    deny=$(pam_setting "$FAILLOCK_CONF" deny)
+    interval=$(pam_setting "$FAILLOCK_CONF" fail_interval)
+    unlock=$(pam_setting "$FAILLOCK_CONF" unlock_time)
+    if ! is_package_installed libpam-pwquality; then
+        record_check PAM_PWQUALITY FAIL "$(ui 'libpam-pwquality fehlt' 'libpam-pwquality missing')"
+    elif ! pam_quality_active; then
+        record_check PAM_PWQUALITY WARN "$(ui 'Passwortprüfung im aktiven PAM-Stack nicht bestätigt' 'Password quality enforcement not confirmed in active PAM stack')"
+    elif (( ${minlen:-0} >= 14 )); then
+        record_check PAM_PWQUALITY PASS "pam_pwquality.so minlen=$minlen"
     else
-        info "  $MOTD_FILE left unchanged to avoid duplicate banner text."
+        record_check PAM_PWQUALITY FAIL "pam_pwquality.so minlen=${minlen:-?} (<14)"
     fi
+    if ! pam_faillock_active; then
+        record_check PAM_FAILLOCK FAIL "$(ui 'Keine vollständige pam_faillock-Einbindung nachgewiesen' 'Complete pam_faillock integration not verified')"
+    elif [[ -n "$deny" && -n "$interval" && -n "$unlock" ]] &&
+         (( deny > 0 && deny <= 5 && interval >= 900 && (unlock >= 900 || unlock == 0) )); then
+        record_check PAM_FAILLOCK PASS "pam_faillock.so deny=$deny fail_interval=$interval unlock_time=$unlock"
+    else
+        record_check PAM_FAILLOCK FAIL "pam_faillock.so deny=${deny:-?} fail_interval=${interval:-?} unlock_time=${unlock:-?}"
+    fi
+    state=$(passwd -S root 2>/dev/null | awk '{print $2}')
+    case "$state" in
+        L) record_check ROOT_LOCKED PASS "$(ui 'Root-Passwort gesperrt' 'Root password locked')" ;;
+        P|NP) record_check ROOT_LOCKED FAIL "$(ui 'Root-Passwort nicht gesperrt. Ersatzkonto mit sudo vor manueller Sperre testen.' 'Root password unlocked. Test another administrator with sudo before manually locking.')";;
+        *) record_check ROOT_LOCKED WARN "$(ui 'Root-Passwortstatus nicht ermittelbar' 'Root password status unavailable')" ;;
+    esac
+}
 
-    local sc="/etc/ssh/sshd_config"
-    backup_file "$sc"
-    local ts; ts=$(mktemp_tracked); cp "$sc" "$ts"
-    grep -qiE "^\s*Banner\s+$BANNER_FILE" "$ts" && success "  Banner already in sshd_config." || {
-        grep -qiE "^\s*#?\s*Banner" "$ts"             && sed -i -E "s|^\s*#?\s*Banner\s+.*|Banner $BANNER_FILE|" "$ts"             || echo "Banner $BANNER_FILE" >> "$ts"
-        apply_sshd_config "$ts" && { log_change "MODIFIED:$sc (Banner)"; restart_ssh "login banner" || true; }
-    }
-    success "Login banners configured (single SSH pre-login banner)."
-    record_check "LOGIN_BANNER" "FIXED" "Authorization banner deployed via SSH pre-login"
-    section_done 18
+pam_tighten_setting() {
+    local file="$1" key="$2" threshold="$3" current
+    current=$(pam_setting "$file" "$key")
+    if [[ -n "$current" ]]; then
+        case "$key" in
+            deny) (( current > 0 && current <= threshold )) && return 0 ;;
+            unlock_time) (( current == 0 || current >= threshold )) && return 0 ;;
+            *) (( current >= threshold )) && return 0 ;;
+        esac
+    elif grep -Eq "^[[:space:]]*${key}[[:space:]]*=" "$file"; then
+        return 1
+    fi
+    if [[ "$key" == deny && -z "$current" ]]; then
+        # pam_faillock defaults to three, do not raise that threshold.
+        threshold=3
+    fi
+    if [[ -n "$current" ]]; then
+        sed -i -E "s|^[[:space:]]*${key}[[:space:]]*=.*|$key = $threshold|" "$file"
+    else
+        printf '\n%s = %s\n' "$key" "$threshold" >> "$file"
+    fi
+}
+
+configure_pam_hardening() {
+    is_section_skipped pam && return 0
+    access_admin_ready || return 0
+    local tmp
+    local -a pam_targets=()
+    info "$(ui 'Root-Passwort bleibt unverändert. Vor einer manuellen Sperre ein anderes Administratorkonto mit sudo testen.' 'Root password unchanged. Test a separate administrator with sudo before manually locking it.')"
+    if ! check_read_only PAM_PWQUALITY; then
+        if pam_quality_active && [[ -f "$PWQUALITY_CONF" ]]; then
+            tmp=$(mktemp_tracked) && cp -- "$PWQUALITY_CONF" "$tmp" && pam_tighten_setting "$tmp" minlen 14 || return 1
+            cmp -s "$tmp" "$PWQUALITY_CONF" || pam_targets+=("$PWQUALITY_CONF" "$tmp")
+        else
+            warn "$(ui 'Zuerst libpam-pwquality und die Einbindung in common-password manuell prüfen.' 'First verify libpam-pwquality and its integration in common-password manually.')"
+        fi
+    fi
+    if ! check_read_only PAM_FAILLOCK; then
+        if pam_faillock_active && [[ -f "$FAILLOCK_CONF" ]]; then
+            tmp=$(mktemp_tracked) && cp -- "$FAILLOCK_CONF" "$tmp" || return 1
+            pam_tighten_setting "$tmp" deny 5 && pam_tighten_setting "$tmp" fail_interval 900 &&
+                pam_tighten_setting "$tmp" unlock_time 900 || return 1
+            cmp -s "$tmp" "$FAILLOCK_CONF" || pam_targets+=("$FAILLOCK_CONF" "$tmp")
+        else
+            warn "$(ui 'pam_faillock in common-auth und common-account manuell prüfen. Keine automatische Änderung am PAM-Stack.' 'Verify pam_faillock in common-auth and common-account manually. PAM stack unchanged.')"
+        fi
+    fi
+    (( ${#pam_targets[@]} )) || return 0
+    info "$(ui 'Für aktive Module gelten mindestens 14 Zeichen und höchstens fünf Fehlversuche in 15 Minuten mit mindestens 15 Minuten Sperre. Strengere Werte bleiben erhalten.' 'For active modules, require at least 14 characters and at most five failures per 15 minutes with a minimum 15-minute lock. Keep stricter values.')"
+    ask_yes_no "$(ui 'PAM-Einstellungen mit Rückfalltimer übernehmen und zweite SSH-Anmeldung testen?' 'Apply PAM settings with recovery timer and test a second SSH login?')" n || return 0
+    access_apply_files pam "${pam_targets[@]}"
+}
+
+configure_login_banners() {
+    is_section_skipped banners && return 0
+    check_read_only LOGIN_BANNER && return 0
+    access_admin_ready || return 0
+    local path=/etc/ssh/sshd_config.d/00-security-script-banner.conf banner temp previous
+    local -A ssh_plan=([Banner]="$BANNER_FILE")
+    previous=$(get_effective_sshd_config Banner) || return 1
+    if [[ "$previous" != "$BANNER_FILE" && ( "$previous" != none || -e "$path" ) ]]; then
+        warn "$(ui 'Bestehendes SSH-Banner bleibt unverändert.' 'Existing SSH banner retained.')"
+        return 0
+    fi
+    [[ "$previous" == "$BANNER_FILE" && -s "$BANNER_FILE" ]] && return 0
+    ask_yes_no "$(ui 'Optionalen SSH-Hinweis auf berechtigte Nutzung einrichten? /etc/issue.net wird ersetzt, MOTD bleibt unverändert.' 'Set up an optional authorized-use SSH banner? Replaces /etc/issue.net and preserves MOTD.')" n || return 0
+    banner=$(mktemp_tracked) && temp=$(mktemp_tracked) || return 1
+    printf 'AUTHORIZED ACCESS ONLY\nDisconnect if you are not authorized to use this system.\n' > "$banner" || return 1
+    if [[ "$previous" == "$BANNER_FILE" ]]; then
+        access_apply_files ssh "$BANNER_FILE" "$banner"
+    else
+        printf '# security-script banner\nBanner %s\n' "$BANNER_FILE" > "$temp" || return 1
+        access_apply_files ssh "$BANNER_FILE" "$banner" "$path" "$temp"
+    fi
 }
 
 # ============================================================================
 # MAIN
 # ============================================================================
-main() {
-    clear
-    select_ui_language
-    echo -e "${C_BOLD}${C_CYAN}"
-    echo "  ╔══════════════════════════════════════════════════════════════════╗"
-    echo "  ║   Linux Server Security Script v${SCRIPT_VERSION} — Paul Schumacher      ║"
-    echo "  ║   Debian / Ubuntu — CIS/BSI Hardening + Full Rollback           ║"
-    echo "  ╚══════════════════════════════════════════════════════════════════╝"
-    echo -e "${C_RESET}"
-    info "UI language: $UI_LANG"
-
-    reload_governance_state
-    interactive_mode_menu
-    select_hardening_profile
-    apply_profile_defaults
-    detect_host_runtime_context
-    if ! $ASSESS_ONLY && ! $DRY_RUN; then
-        ensure_governance_files
-        reload_governance_state
+reset_assessment() {
+    ASSESS_ORDER=()
+    ASSESS_RESULTS=()
+    ASSESS_META_MODE=()
+    ASSESS_META_REASON=()
+}
+run_sections() {
+    local func failures=0
+    local -a attempted=()
+    if ! $DRY_RUN; then
+        ensure_governance_files || return 1
+        begin_transaction || return 1
+        save_assessment_snapshot "$BASELINE_SNAPSHOT" || return 1
+        log_change "SCRIPT_STARTED v=$SCRIPT_VERSION" || return 1
     fi
-
-    $ROLLBACK_MODE && { run_full_rollback; exit $?; }
-    $SELECTIVE_REMOVE_MODE && { run_selective_removal "$REMOVE_TARGETS_RAW"; exit $?; }
-
-    echo "  Log:     $SCRIPT_LOG_FILE"
-    echo "  Tx-Log:  $TRANSACTION_LOG"
-    echo "  Backups: *${BACKUP_SUFFIX}"
-    if $PROFILE_SELECTED || $AUTO_MODE || $EXPERT_PROFILE_MODE; then
-        echo "  Profile: $ACTIVE_PROFILE"
-    fi
-    $DRY_RUN     && echo -e "\n  ${C_MAGENTA}*** $( [[ "$UI_LANG" == "de" ]] && echo "DRY-RUN — keine Änderungen" || echo "DRY-RUN — no changes" ) ***${C_RESET}"
-    $AUTO_MODE   && echo -e "\n  ${C_YELLOW}*** $( [[ "$UI_LANG" == "de" ]] && echo "AUTO-MODUS — alle Prompts automatisch" || echo "AUTO MODE — all prompts automatic" ) ***${C_RESET}"
-    $ASSESS_ONLY && echo -e "\n  ${C_CYAN}*** $( [[ "$UI_LANG" == "de" ]] && echo "NUR PRÜFUNG — keine Änderungen" || echo "ASSESSMENT ONLY — no changes" ) ***${C_RESET}"
-    echo
-
-    run_assessment
-
-    if $ASSESS_ONLY; then
-        print_assessment_report
-        local red; red="$(count_red_checks)"
-        echo -e "  ${C_CYAN}$(tr_msg run_without_assess)${C_RESET}"; echo
-        (( red == 0 )) && exit 0 || exit 2
-    fi
-
-    echo -e "\n${C_BOLD}Pre-Hardening Assessment:${C_RESET}"
-    print_assessment_report
-
-    if $INTERACTIVE_RECOMMENDED_MODE; then
-        info "$(tr_msg recommended_intro_1)"
-        info "$(tr_msg recommended_intro_2)"
-        info "$(tr_msg recommended_intro_3)"
-    elif $INTERACTIVE_STEP_MODE && ! $EXPERT_PROFILE_MODE; then
-        info "$(tr_msg step_intro)"
-    fi
-
-    local pre_red; pre_red="$(count_red_checks)"
-
-    $AUTO_MODE || {
-        warn "$(tr_msg own_risk)"
-        ask_yes_no "$(tr_msg start_hardening)" "y" || { info "$(tr_msg aborted)"; exit 0; }
-    }
-
-    ! $DRY_RUN && {
-        local log_dir; log_dir=$(dirname "$SCRIPT_LOG_FILE")
-        [[ -d "$log_dir" ]] || mkdir -p "$log_dir"
-        touch "$SCRIPT_LOG_FILE" "$TRANSACTION_LOG"
-        log_change "SCRIPT_STARTED v=${SCRIPT_VERSION} AUTO=${AUTO_MODE} VERIFY=${VERIFY_AFTER_HARDENING}"
-        txlog "SCRIPT_START" "v=${SCRIPT_VERSION}"
-    }
-
     detect_ssh_service
-    info "SSH service: $SSH_SERVICE"
-
-    local -a sections=(
-        configure_ssh_key_and_users      #  1
-        configure_unattended_upgrades    #  2
-        configure_msmtp                  #  3
-        configure_ssh_hardening          #  4a
-        configure_google_2fa             #  4b
-        configure_fail2ban               #  5a
-        configure_sshguard               #  5b
-        configure_ufw                    #  6
-        configure_journald               #  7
-        configure_clamav                 #  8
-        configure_sysctl                 #  9
-        configure_sudoers_tty            # 10
-        configure_login_umask            # 10a
-        configure_suid_sgid_inventory    # 10b
-        configure_auditd                 # 11
-        configure_aide                   # 12
-        configure_apparmor_enforce       # 13
-        configure_filesystem_hardening   # 14
-        configure_module_blacklist       # 15
-        configure_core_dumps             # 16
-        configure_pam_hardening          # 17 ← ROCK SOLID REWRITE
-        configure_login_banners          # 18
-    )
-
-    local targeted_pending_sections=0
-    targeted_pending_sections="$(count_targeted_pending_sections "${sections[@]}")"
-
-    if (( pre_red == 0 )) && { $INTERACTIVE_RECOMMENDED_MODE || $EXPERT_PROFILE_MODE || $AUTO_MODE; }; then
-        success "$(tr_msg no_open_findings_mode)"
-        info "$(tr_msg manual_step_mode_hint)"
-        exit 0
-    fi
-    if { $INTERACTIVE_RECOMMENDED_MODE || $EXPERT_PROFILE_MODE || $AUTO_MODE; } && (( targeted_pending_sections == 0 )); then
-        success "$(tr_msg no_relevant_findings_mode)"
-        info "$(tr_msg open_points_special)"
-        exit 0
-    fi
-
-    local func
-    local -a executed_sections=()
-    for func in "${sections[@]}"; do
-        if ! should_execute_section_in_current_mode "$func"; then
-            continue
+    for func in "$@"; do
+        attempted+=("$func")
+        if ! "$func"; then
+            error "$(ui 'Abschnitt fehlgeschlagen' 'Section failed') $(section_name "$func")"
+            failures=1
         fi
-        SECTION_WAS_EXECUTED=false
-        if declare -f "$func" >/dev/null 2>&1; then
-            "$func"
-            $SECTION_WAS_EXECUTED && executed_sections+=("$func")
-        else
-            warn "Function '$func' not defined."
+        if [[ -e /run/linux-server-security-access || -e $PRIVATE_TMP/error ]]; then
+            failures=1
+            break
         fi
     done
-
-    if $INTERACTIVE_STEP_MODE; then
-        info "Idempotence proof skipped in step-by-step mode."
-    elif (( ${#executed_sections[@]} > 0 )); then
-        prove_idempotence "${executed_sections[@]}"
+    if ! $DRY_RUN; then
+        finish_transaction || return 1
+        reset_assessment
+        run_assessment || return 1
+        printf '\n%s\n' "$(ui 'Prüfung nach der Härtung' 'Post-hardening checks')"
+        print_assessment_report || return 1
+        verify_section_coverage "${attempted[@]}" || return 1
+        log_change "SCRIPT_FINISHED failures=$failures" || return 1
     else
-        info "Idempotence proof skipped — no sections were executed in this run."
+        info "$(ui 'Vorschau beendet. Keine Änderungen angewendet.' 'Preview complete. No changes applied.')"
     fi
-
-    # Post-hardening assessment
-    echo
-    declare -A ASSESS_RESULTS=()
-    declare -a ASSESS_ORDER=()
-    run_assessment
-    echo -e "\n${C_BOLD}${C_GREEN}Post-Hardening Assessment:${C_RESET}"
-    print_assessment_report
-
-    $AUTO_MODE || $DRY_RUN || {
-        ask_yes_no "$(tr_msg manage_backups)" "n" && {
-            list_backups
-            ask_yes_no "$(tr_msg restore_backup_prompt)" "n" && restore_backup_interactive
-        }
-    }
-
-    echo
-    local final_red; final_red="$(count_red_checks)"
-    if (( final_red == 0 )); then
-        echo -e "${C_GREEN_BOLD}╔══════════════════════════════════════════════════════════════╗${C_RESET}"
-        echo -e "${C_GREEN_BOLD}$(tr_msg done_green)${C_RESET}"
-        echo -e "${C_GREEN_BOLD}╚══════════════════════════════════════════════════════════════╝${C_RESET}"
-    else
-        echo -e "${C_RED_BOLD}╔══════════════════════════════════════════════════════════════╗${C_RESET}"
-        echo -e "${C_RED_BOLD}$(tr_msg done_red_prefix) ${final_red} $(tr_msg done_red_suffix)${C_RESET}"
-        echo -e "${C_RED_BOLD}╚══════════════════════════════════════════════════════════════╝${C_RESET}"
-    fi
-    echo
-
-    ! $DRY_RUN && {
-        info "Changelog: $SCRIPT_LOG_FILE"
-        info "$(tr_msg txlog_label_with_rb): $TRANSACTION_LOG"
-        info "Backups mit Suffix: '${BACKUP_SUFFIX}'"
-        print_security_log_summary
-        echo -e "  ${C_YELLOW_BOLD}$(tr_msg reboot_recommended)${C_RESET}"
-        txlog "SCRIPT_FINISH" "red_findings=${final_red}"
-        log_change "SCRIPT_FINISHED"
-    } || warn "$(tr_msg dry_run_no_changes)"
-
-    $VERIFY_AFTER_HARDENING && (( final_red == 0 )) && exit 0
-    $VERIFY_AFTER_HARDENING && exit 2
-    exit 0
+    return "$failures"
 }
 
-main
+recover_ssh_context() {
+    # sudo commonly removes SSH_CONNECTION. Recover only this field from
+    # the invoking sudo process for address/port-specific Match evaluation.
+    local value="${SSH_CONNECTION:-}" parent src sport dest dport extra
+    if [[ -z "$value" && -n "${SUDO_USER:-}" && -r "/proc/$PPID/environ" ]]; then
+        parent=$(readlink -f "/proc/$PPID/exe" 2>/dev/null || true)
+        case "$parent" in
+            /usr/bin/sudo|/usr/bin/sudo-rs|/usr/lib/cargo/bin/sudo)
+                value=$(awk -v RS='\0' '/^SSH_CONNECTION=/{ sub(/^SSH_CONNECTION=/,""); print; exit }' "/proc/$PPID/environ" 2>/dev/null) || return 0 ;;
+        esac
+    fi
+    [[ -n "$value" && "$value" != *$'\n'* ]] || return 0
+    read -r src sport dest dport extra <<< "$value"
+    [[ -z "$extra" && "$src" =~ ^[0-9A-Fa-f:.]+$ && "$dest" =~ ^[0-9A-Fa-f:.]+$ &&
+       "$sport" =~ ^[1-9][0-9]{0,4}$ && "$dport" =~ ^[1-9][0-9]{0,4}$ ]] &&
+        validate_port "$sport" && validate_port "$dport" || return 0
+    SSH_CONNECTION="$src $sport $dest $dport"
+}
+
+main() {
+    recover_ssh_context
+    local func pre_red final_red
+    local -a plan=()
+    select_ui_language
+    printf '\nLinux Server Security  v%s\n' "$SCRIPT_VERSION"
+    reload_governance_state
+    interactive_mode_menu
+    config_valid || { error "$(ui 'Ungültige Konfiguration' 'Invalid configuration')"; return 1; }
+    if $AUTO_MODE; then export DEBIAN_FRONTEND=noninteractive; fi
+    if ! $ASSESS_ONLY && ! $DRY_RUN; then
+        if [[ -e /run/linux-server-security-access ]]; then
+            error "$(ui 'Zugangsprüfung noch offen.' 'Access confirmation pending.')"
+            return 1
+        fi
+        if $ROLLBACK_MODE || $SELECTIVE_REMOVE_MODE; then ensure_governance_files || return 1; fi
+    fi
+    if $ROLLBACK_MODE; then run_full_rollback; return $?; fi
+    if $SELECTIVE_REMOVE_MODE; then run_selective_removal "$REMOVE_TARGETS_RAW"; return $?; fi
+    select_hardening_profile
+    detect_host_runtime_context
+    apply_profile_defaults
+    run_assessment || return 1
+    if $AUTO_MODE; then print_assessment_report || return 1
+    else print_assessment_report preview || return 1; fi
+    pre_red=$(count_red_checks)
+    if $ASSESS_ONLY; then
+        (( pre_red == 0 )) || return 2
+        return 0
+    fi
+    local -a sections=(
+        configure_ssh_key_and_users configure_unattended_upgrades configure_msmtp
+        configure_ssh_hardening configure_google_2fa configure_fail2ban configure_sshguard
+        configure_ufw configure_journald configure_clamav configure_sysctl
+        configure_sudoers_tty configure_login_umask configure_suid_sgid_inventory
+        configure_auditd configure_aide configure_apparmor_enforce configure_filesystem_hardening
+        configure_module_blacklist configure_core_dumps configure_pam_hardening configure_login_banners
+    )
+    for func in "${sections[@]}"; do
+        if should_execute_section_in_current_mode "$func"; then plan+=("$func"); fi
+    done
+    if $INTERACTIVE_STEP_MODE; then
+        select_sections "${plan[@]}" || return 1
+        plan=("${SELECTED_SECTIONS[@]}")
+    fi
+    if (( ${#plan[@]} )); then
+        printf '\n%s\n' "$(ui 'Vorgesehene Abschnitte' 'Planned sections')"
+        for func in "${plan[@]}"; do printf '  • %s\n' "$(section_label "$func")"; done
+        if ! $AUTO_MODE && ! $DRY_RUN; then
+            info "$(ui 'Zugangsänderungen erfordern eine neue SSH-Anmeldung und sudo.' 'Access changes require a fresh SSH login and sudo.')"
+            if $INTERACTIVE_RECOMMENDED_MODE; then
+                info "$(ui 'Die Zustimmung gilt für die aufgeführten Maßnahmen zu sudo, Dateirechten und SUID/SGID. Weitere Schritte werden einzeln abgefragt.' 'Approval covers listed sudo, file permission and SUID/SGID changes. Other steps have separate prompts.')"
+                ask_yes_no "$(ui 'Plan starten und diese Maßnahmen bestätigen?' 'Start and approve these settings?')" n || return 0
+                PLAN_ACCEPTED=true
+            else
+                ask_yes_no "$(ui 'Auswahl starten?' 'Start selected sections?')" n || return 0
+            fi
+        fi
+        run_sections "${plan[@]}" || return 1
+    else
+        info "$(ui 'Keine passenden Änderungen für diesen Modus.' 'No applicable changes for this mode.')"
+    fi
+    if $DRY_RUN; then
+        final_red=$pre_red
+    else
+        final_red=$(count_red_checks)
+        info "$(ui 'Offene Befunde' 'Open findings') $pre_red → $final_red"
+    fi
+    if $VERIFY_AFTER_HARDENING && (( final_red > 0 )); then return 2; fi
+    return 0
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    umask 077
+    parse_args "$@"
+    [[ $EUID == 0 ]] || { error "sudo $0"; exit 1; }
+    main
+    exit $?
+fi
